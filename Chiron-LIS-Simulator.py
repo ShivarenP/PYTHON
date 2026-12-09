@@ -35,7 +35,7 @@ SAMPLES_DIR = BASE_DIR / "saved_samples"
 TUBE_MEMORY_FILE = BASE_DIR / "tube_memory.json"
 SETTINGS_FILE = BASE_DIR / "settings.json"
 
-APP_VERSION = "1.5.3"
+APP_VERSION = "1.5.4"
 GITHUB_REPO = "ShivarenP/PYTHON"
 CHIRON_ROOT_DIR = Path(r"C:\chiron")
 
@@ -1540,7 +1540,7 @@ class ChangelogHistoryDialog(tk.Toplevel):
             frame,
             text=f"Chiron LIS Simulator â€” Release Notes (Installed: v{APP_VERSION})",
             font=("Segoe UI", 11, "bold"),
-        ).pack(anchor="w", pady=(0, 8))
+        ).pack(anchor="w", pady=(0, 4))
 
         self.text_box = scrolledtext.ScrolledText(
             frame,
@@ -1598,8 +1598,8 @@ class LisSimulatorGUI(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title(f"Universal LIS / Chiron Protocol & Transport Simulator (v{APP_VERSION})")
-        self.geometry("1240x800")
-        self.minsize(1040, 660)
+        self.geometry("1220x740")
+        self.minsize(980, 620)
 
         SAMPLES_DIR.mkdir(parents=True, exist_ok=True)
         self.tube_memory = load_tube_memory()
@@ -1834,7 +1834,7 @@ class LisSimulatorGUI(tk.Tk):
 
         # 0. Chiron Driver Launcher & Process Manager
         drv_frame = ttk.LabelFrame(right_frame, text="0. Chiron Instrument Driver Manager (C:\\chiron)", padding=8)
-        drv_frame.pack(fill=tk.X, pady=(0, 8))
+        drv_frame.pack(fill=tk.X, pady=(0, 4))
         drv_frame.columnconfigure(1, weight=1)
 
         ttk.Label(drv_frame, text="Driver EXE:").grid(row=0, column=0, sticky="w", padx=(0, 6))
@@ -1879,8 +1879,8 @@ class LisSimulatorGUI(tk.Tk):
         attach_tooltip(btn_drv_folder, "Open the selected driver's folder in Windows Explorer.")
 
         # 1. Protocol & Sample Metadata
-        meta_frame = ttk.LabelFrame(right_frame, text="1. Analyzer & Default Barcode Configuration", padding=10)
-        meta_frame.pack(fill=tk.X, pady=(0, 8))
+        meta_frame = ttk.LabelFrame(right_frame, text="1. Analyzer & Default Barcode Configuration", padding=6)
+        meta_frame.pack(fill=tk.X, pady=(0, 4))
         meta_frame.columnconfigure(1, weight=2)
         meta_frame.columnconfigure(3, weight=1)
 
@@ -1909,28 +1909,28 @@ class LisSimulatorGUI(tk.Tk):
             "Instrument identifier placed in the ASTM H-record / HL7 MSH header (must match Chiron's Branch Instrument SourceUID when SourceUIDBinding is off).",
         )
 
-        ttk.Label(meta_frame, text="Default Barcode:").grid(row=1, column=0, sticky="w", padx=(0, 6), pady=(7, 0))
+        ttk.Label(meta_frame, text="Default Barcode:").grid(row=1, column=0, sticky="w", padx=(0, 6), pady=(4, 0))
         self.sample_var = tk.StringVar(value="85308841-CIT1")
         sample_entry = ttk.Entry(meta_frame, textvariable=self.sample_var, width=22)
-        sample_entry.grid(row=1, column=1, sticky="ew", padx=(0, 14), pady=(7, 0))
+        sample_entry.grid(row=1, column=1, sticky="ew", padx=(0, 14), pady=(4, 0))
         attach_tooltip(
             sample_entry,
             "Enter a full tube barcode (e.g. 85308841-CIT1) or a bare requisition # (e.g. 85308841) to query all 7 standard tube suffixes.",
         )
 
-        ttk.Label(meta_frame, text="Non-numeric:").grid(row=1, column=2, sticky="w", padx=(0, 6), pady=(7, 0))
+        ttk.Label(meta_frame, text="Non-numeric:").grid(row=1, column=2, sticky="w", padx=(0, 6), pady=(4, 0))
         self.non_num_var = tk.StringVar(value="skip")
         non_num_combo = ttk.Combobox(
             meta_frame, textvariable=self.non_num_var, values=["skip", "dashes", "keep"], state="readonly", width=10
         )
-        non_num_combo.grid(row=1, column=3, sticky="w", pady=(7, 0))
+        non_num_combo.grid(row=1, column=3, sticky="w", pady=(4, 0))
         attach_tooltip(
             non_num_combo,
             "How non-numeric test values are handled when parsing the results box: skip row, replace with '-----', or keep raw text.",
         )
 
         # Row 2: Protocol-Aware Fault Injection Dropdown
-        ttk.Label(meta_frame, text="Fault Injection:").grid(row=2, column=0, sticky="w", padx=(0, 6), pady=(7, 0))
+        ttk.Label(meta_frame, text="Fault Injection:").grid(row=2, column=0, sticky="w", padx=(0, 6), pady=(4, 0))
         initial_faults = PROTOCOL_FAULTS.get(saved_proto, [])
         self.fault_var = tk.StringVar(value=initial_faults[0] if initial_faults else "")
         self.fault_combo = ttk.Combobox(
@@ -1940,21 +1940,21 @@ class LisSimulatorGUI(tk.Tk):
             state="readonly" if initial_faults else tk.DISABLED,
             width=40,
         )
-        self.fault_combo.grid(row=2, column=1, sticky="ew", padx=(0, 14), pady=(7, 0))
+        self.fault_combo.grid(row=2, column=1, sticky="ew", padx=(0, 14), pady=(4, 0))
         attach_tooltip(
             self.fault_combo,
             "Inject realistic analyzer-specific or RS-232/Moxa wire faults. Empty/disabled if the selected instrument has no fault profiles implemented.",
         )
 
-        ttk.Label(meta_frame, text="Age (hrs ago):").grid(row=2, column=2, sticky="w", padx=(0, 6), pady=(7, 0))
+        ttk.Label(meta_frame, text="Age (hrs ago):").grid(row=2, column=2, sticky="w", padx=(0, 6), pady=(4, 0))
         self.age_hours_var = tk.StringVar(value="0")
         age_entry = ttk.Entry(meta_frame, textvariable=self.age_hours_var, width=8)
-        age_entry.grid(row=2, column=3, sticky="w", pady=(7, 0))
+        age_entry.grid(row=2, column=3, sticky="w", pady=(4, 0))
         attach_tooltip(age_entry, "Backdate the message timestamp by N hours (useful for testing specimen date-window matching).")
 
         # Row 3: Clean option checkboxes
         opts_row = ttk.Frame(meta_frame)
-        opts_row.grid(row=3, column=0, columnspan=4, sticky="w", pady=(9, 0))
+        opts_row.grid(row=3, column=0, columnspan=4, sticky="w", pady=(5, 0))
 
         self.carets_var = tk.BooleanVar(value=True)
         self.carets_chk = ttk.Checkbutton(opts_row, text="Prefix '^^^'", variable=self.carets_var)
@@ -1998,9 +1998,9 @@ class LisSimulatorGUI(tk.Tk):
             text="2. Results (Smart Paste: Code | Value | Unit  OR  Lab Table)",
             padding=10,
         )
-        self.res_frame.pack(fill=tk.BOTH, expand=True, pady=(0, 8))
+        self.res_frame.pack(fill=tk.BOTH, expand=True, pady=(0, 4))
 
-        self.results_text = scrolledtext.ScrolledText(self.res_frame, height=5, font=("Consolas", 10))
+        self.results_text = scrolledtext.ScrolledText(self.res_frame, height=3, font=("Consolas", 10))
         self.results_text.pack(fill=tk.BOTH, expand=True)
         self.results_text.insert(
             "1.0",
@@ -2046,8 +2046,8 @@ class LisSimulatorGUI(tk.Tk):
         attach_tooltip(btn_herc, "Copy raw wire frames formatted with $02/$0D/$03 hex escapes for Hercules Terminal.")
 
         # 3. Transport Settings & Transmit Controls
-        trans_frame = ttk.LabelFrame(right_frame, text="3. Transport & Transmit", padding=10)
-        trans_frame.pack(fill=tk.X, pady=(0, 8))
+        trans_frame = ttk.LabelFrame(right_frame, text="3. Transport & Transmit", padding=6)
+        trans_frame.pack(fill=tk.X, pady=(0, 4))
         trans_frame.columnconfigure(3, weight=1)
         trans_frame.columnconfigure(5, weight=1)
 
@@ -2079,30 +2079,30 @@ class LisSimulatorGUI(tk.Tk):
         self.port_entry.grid(row=0, column=5, sticky="w")
         attach_tooltip(self.port_entry, "TCP port number (e.g., 7060 for CA-600, 7080 for Cobas c 311, 50551 for Moxa Sim Bridge).")
 
-        ttk.Label(trans_frame, text="COM:").grid(row=1, column=0, sticky="w", padx=(0, 6), pady=(7, 0))
+        ttk.Label(trans_frame, text="COM:").grid(row=1, column=0, sticky="w", padx=(0, 6), pady=(4, 0))
         com_defaults = self._detect_com_ports()
         saved_com = self.settings.get("com_port", "COM11" if "COM11" in com_defaults else com_defaults[0])
         self.com_var = tk.StringVar(value=saved_com)
         self.com_combo = ttk.Combobox(trans_frame, textvariable=self.com_var, values=com_defaults, width=11)
-        self.com_combo.grid(row=1, column=1, sticky="w", padx=(0, 14), pady=(7, 0))
+        self.com_combo.grid(row=1, column=1, sticky="w", padx=(0, 14), pady=(4, 0))
         attach_tooltip(self.com_combo, "Serial COM port when Mode is set to Serial COM.")
 
-        ttk.Label(trans_frame, text="Baud:").grid(row=1, column=2, sticky="w", padx=(0, 6), pady=(7, 0))
+        ttk.Label(trans_frame, text="Baud:").grid(row=1, column=2, sticky="w", padx=(0, 6), pady=(4, 0))
         self.baud_var = tk.StringVar(value=self.settings.get("baud", "9600"))
         self.baud_combo = ttk.Combobox(
             trans_frame, textvariable=self.baud_var, values=["9600", "19200", "38400", "115200"], width=10
         )
-        self.baud_combo.grid(row=1, column=3, sticky="w", pady=(7, 0))
+        self.baud_combo.grid(row=1, column=3, sticky="w", pady=(4, 0))
         attach_tooltip(self.baud_combo, "Serial baud rate (Sysmex CA-600 default is 9600).")
 
         self.conn_status_var = tk.StringVar(value="â— Disconnected")
         self.conn_status_lbl = ttk.Label(
             trans_frame, textvariable=self.conn_status_var, foreground="#dc2626", font=("Segoe UI", 9, "bold")
         )
-        self.conn_status_lbl.grid(row=1, column=3, sticky="e", padx=(0, 10), pady=(7, 0))
+        self.conn_status_lbl.grid(row=1, column=3, sticky="e", padx=(0, 10), pady=(4, 0))
 
         btn_box = ttk.Frame(trans_frame)
-        btn_box.grid(row=1, column=4, columnspan=2, sticky="e", pady=(7, 0))
+        btn_box.grid(row=1, column=4, columnspan=2, sticky="e", pady=(4, 0))
 
         self.connect_btn = ttk.Button(btn_box, text="Connect", command=self._on_connect_toggle)
         self.connect_btn.pack(side=tk.LEFT, padx=(0, 6))
@@ -2145,7 +2145,7 @@ class LisSimulatorGUI(tk.Tk):
         attach_tooltip(btn_save_log, "Export the Live Wire Log to a .txt file.")
 
         self.log_box = scrolledtext.ScrolledText(
-            log_frame, height=6, font=("Consolas", 9), bg="#0f172a", fg="#e2e8f0", state=tk.DISABLED
+            log_frame, height=11, font=("Consolas", 9), bg="#0f172a", fg="#e2e8f0", state=tk.DISABLED
         )
         self.log_box.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
 

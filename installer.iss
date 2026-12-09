@@ -1,12 +1,12 @@
 ﻿[Setup]
 AppName=Chiron LIS & Moxa NPort Simulator
-AppVersion=1.5.3
+AppVersion=1.5.4
 AppPublisher=Chiron LIS Tools
 DefaultDirName=C:\Chiron-LIS-Simulator
 UsePreviousAppDir=no
 DefaultGroupName=Chiron LIS Simulator
 OutputDir=dist
-OutputBaseFilename=Chiron-LIS-Simulator-Setup-v1.5.3
+OutputBaseFilename=Chiron-LIS-Simulator-Setup-v1.5.4
 Compression=lzma2/ultra64
 SolidCompression=yes
 PrivilegesRequired=lowest
@@ -23,3 +23,4 @@ Name: "{autodesktop}\Chiron LIS Simulator"; Filename: "{app}\Chiron-LIS-Simulato
 
 [Run]
 Filename: "{app}\Chiron-LIS-Simulator.exe"; Description: "Launch Chiron LIS Simulator"; Flags: nowait postinstall skipifsilent
+
