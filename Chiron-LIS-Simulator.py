@@ -1,22 +1,22 @@
 from collections import defaultdict
+import ctypes
+from ctypes import wintypes
 from datetime import datetime, timedelta, timezone
+import glob
 import json
+import os
 from pathlib import Path
 import queue
+import random
 import re
 import socket
-import struct
+import subprocess
+import sys
 import threading
 import time
 import tkinter as tk
-from tkinter import messagebox, scrolledtext, ttk
-import uuid
-import sys
-import subprocess
+from tkinter import filedialog, messagebox, scrolledtext, ttk
 import urllib.request
-import os
-import random
-import glob
 
 try:
     import serial
@@ -33,9 +33,11 @@ BASE_DIR = (
 )
 SAMPLES_DIR = BASE_DIR / "saved_samples"
 TUBE_MEMORY_FILE = BASE_DIR / "tube_memory.json"
+SETTINGS_FILE = BASE_DIR / "settings.json"
 
-APP_VERSION = "1.1.4"
+APP_VERSION = "1.5.3"
 GITHUB_REPO = "ShivarenP/PYTHON"
+CHIRON_ROOT_DIR = Path(r"C:\chiron")
 
 COMMON_TUBES = [
     "EDTA1",
@@ -80,11 +82,56 @@ PROTOCOLS = {
     "1": "ASTM (Standard E1381/E1394)",
     "2": "HL7 (v2.x MLLP)",
     "3": "Beckman AU Native ASCII",
-    "4": "Cobas e411 (Elecsys ASTM)",
+    "4": "Cobas e411 / c311 (Roche ASTM)",
     "5": "Siemens CA-600 / CS-2500 (Bidir ASTM)",
 }
 
 PROTOCOL_BY_LABEL = {v: k for k, v in PROTOCOLS.items()}
+
+PROTOCOL_DRIVER_DIRS = {
+    "1": r"C:\chiron\Chiron.Instrument.BeckmanDxH500",
+    "2": r"C:\chiron",
+    "3": r"C:\chiron\Chiron.Instrument.BeckmanAU",
+    "4": r"C:\chiron\Chiron.Instrument.CobasC311",
+    "5": r"C:\chiron\Chiron.Instrument.SiemensCA600",
+}
+
+UNIVERSAL_FAULTS = [
+    "Wire: Corrupt Checksum (Expect NAK 0x15)",
+    "Wire: ENQ Line Collision (Send 0x05 on Host ENQ)",
+    "Wire: Mid-Transmission Socket Drop (Before EOT)",
+    "Wire: 16s Inter-Frame Timeout Stall",
+]
+
+PROTOCOL_FAULTS: dict[str, list[str]] = {
+    "1": [
+        "None (Normal Clean Wire)",
+        "ASTM: Rerun Flag & Vote-Out ('R' + '----')",
+        "ASTM: Missing Patient (P) Record",
+    ] + UNIVERSAL_FAULTS,
+    "2": [
+        "None (Normal Clean Wire)",
+        "HL7: Below-Linearity String OBX ('ST' + '<0.5')",
+        "HL7: Duplicate MSH-10 Control ID",
+    ] + UNIVERSAL_FAULTS,
+    "3": [
+        "None (Normal Clean Wire)",
+        "Beckman AU: Truncated Header (Missing 'E' marker)",
+    ] + UNIVERSAL_FAULTS,
+    "4": [
+        "None (Normal Clean Wire)",
+        "Cobas: Sample Short Alarm ('S' + C-record)",
+        "Cobas: Barcode No-Read (Rack/Cup fallback)",
+        "Cobas: Multi-Frame ETB (0x17) Split Record",
+    ] + UNIVERSAL_FAULTS,
+    "5": [
+        "None (Normal Clean Wire)",
+        "CA-600: Clot Error ('-----' + Abnormal 'A')",
+        "CA-600: Manual Unbarcoded Rack ('^M' + blank ID)",
+        "CA-600: Auto-Dilution Factor ('^2' instead of '^1')",
+        "CA-600: Reject Host Order (NAK 0x15 on O frame)",
+    ] + UNIVERSAL_FAULTS,
+}
 
 ENQ = b"\x05"
 ACK = b"\x06"
@@ -92,87 +139,87 @@ NAK = b"\x15"
 EOT = b"\x04"
 
 SAMPLE_PANELS = {
-    "1": [  # ASTM (Standard E1381/E1394) - Hematology / General
+    "1": [
         ("WBC", 4.0, 11.0, 1, "10^9/L"),
         ("RBC", 4.2, 5.8, 2, "10^12/L"),
         ("HGB", 12.0, 17.5, 1, "g/dL"),
         ("HCT", 36.0, 52.0, 1, "%"),
         ("PLT", 150, 400, 0, "10^9/L"),
     ],
-    "2": [  # HL7 (v2.x MLLP) - Basic Metabolic / Chemistry
+    "2": [
         ("GLU", 3.9, 6.1, 1, "mmol/L"),
         ("NA", 135, 145, 0, "mmol/L"),
         ("K", 3.5, 5.1, 1, "mmol/L"),
         ("UREA", 2.5, 7.1, 1, "mmol/L"),
         ("CREAT", 60, 110, 0, "umol/L"),
     ],
-    "3": [  # Beckman AU Native ASCII - Liver / Lipid Chemistry
+    "3": [
         ("ALT", 7, 55, 0, "U/L"),
         ("AST", 8, 48, 0, "U/L"),
         ("ALP", 40, 129, 0, "U/L"),
         ("CHOL", 3.0, 5.2, 2, "mmol/L"),
         ("TRIG", 0.5, 1.7, 2, "mmol/L"),
     ],
-    "4": [  # Cobas e411 (Elecsys ASTM) - Immunoassay
+    "4": [
         ("TSH", 0.40, 4.20, 2, "uIU/mL"),
         ("FT4", 12.0, 22.0, 1, "pmol/L"),
         ("FERR", 30, 300, 0, "ng/mL"),
         ("VITD", 50.0, 125.0, 1, "nmol/L"),
         ("HBA1C", 4.5, 6.4, 1, "%"),
     ],
-    "5": [  # Siemens CA-600 / CS-2500 - Coagulation
-        ("PT", 10.5, 13.5, 1, "sec"),
-        ("INR", 0.90, 1.15, 2, "INR"),
-        ("APTT", 25.0, 36.0, 1, "sec"),
-        ("FIB", 2.00, 4.00, 2, "g/L"),
-        ("TT", 14.0, 19.0, 1, "sec"),
+    "5": [
+        ("040", 10.5, 13.5, 1, "sec"),
+        ("044", 0.90, 1.15, 2, "INR"),
+        ("050", 25.0, 36.0, 1, "sec"),
+        ("060", 2.00, 4.00, 2, "g/L"),
+        ("610", 0.10, 0.50, 2, "ug/mL"),
     ],
 }
 
-CHIRON_DIR = r"C:\chiron\Chiron.Instrument.BeckmanDxH500"
-
 THEMES = {
     "light": {
-        "bg": "#f3f4f6",
+        "bg": "#f1f5f9",
         "panel": "#ffffff",
-        "fg": "#111827",
-        "muted": "#4b5563",
+        "fg": "#0f172a",
+        "muted": "#475569",
         "accent": "#2563eb",
         "accent_hover": "#1d4ed8",
         "input_bg": "#ffffff",
-        "input_fg": "#111827",
-        "border": "#d1d5db",
+        "input_fg": "#0f172a",
+        "border": "#cbd5e1",
         "select_bg": "#dbeafe",
         "select_fg": "#1e3a8a",
-        "log_bg": "#111827",      # Keep Live Wire Log dark terminal style even in light mode
-        "log_fg": "#e5e7eb",
+        "log_bg": "#0f172a",
+        "log_fg": "#e2e8f0",
         "err": "#f87171",
         "ok": "#4ade80",
         "warn": "#facc15",
         "driver": "#38bdf8",
+        "tip_bg": "#1e293b",
+        "tip_fg": "#f8fafc",
     },
     "dark": {
-        "bg": "#000000",
-        "panel": "#111111",
+        "bg": "#09090b",
+        "panel": "#18181b",
         "fg": "#f4f4f5",
         "muted": "#a1a1aa",
         "accent": "#3b82f6",
         "accent_hover": "#2563eb",
-        "input_bg": "#18181b",
+        "input_bg": "#121215",
         "input_fg": "#f4f4f5",
         "border": "#27272a",
         "select_bg": "#27272a",
         "select_fg": "#ffffff",
-        "log_bg": "#050505",
+        "log_bg": "#050507",
         "log_fg": "#e4e4e7",
         "err": "#f87171",
         "ok": "#4ade80",
         "warn": "#facc15",
         "driver": "#38bdf8",
+        "tip_bg": "#27272a",
+        "tip_fg": "#fafafa",
     },
 }
-
-SETTINGS_FILE = TUBE_MEMORY_FILE.with_name("settings.json")
 
 
 def load_settings() -> dict:
@@ -189,6 +236,240 @@ def save_settings(data: dict) -> None:
         SETTINGS_FILE.write_text(json.dumps(data, indent=2), encoding="utf-8")
     except Exception:
         pass
+
+
+# =====================================================================
+# WINDOWS DRIVER DISCOVERY & ELEVATED PROCESS CONTROL
+# =====================================================================
+
+if os.name == "nt":
+    _shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+    _shell32.ShellExecuteW.argtypes = [
+        wintypes.HWND,
+        wintypes.LPCWSTR,
+        wintypes.LPCWSTR,
+        wintypes.LPCWSTR,
+        wintypes.LPCWSTR,
+        ctypes.c_int,
+    ]
+    _shell32.ShellExecuteW.restype = wintypes.HINSTANCE
+else:
+    _shell32 = None
+
+
+def is_process_admin() -> bool:
+    if os.name != "nt":
+        return False
+    try:
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:
+        return False
+
+
+def discover_chiron_drivers(root_dir: Path = CHIRON_ROOT_DIR) -> dict[str, Path]:
+    found: dict[str, Path] = {}
+    if not root_dir.exists():
+        return found
+    for exe_path in sorted(root_dir.glob("**/Chiron.Instrument.*.exe")):
+        if exe_path.is_file() and ".vshost." not in exe_path.name.lower():
+            label = f"{exe_path.stem}  ({exe_path.parent.name})"
+            found[label] = exe_path
+    return found
+
+
+def is_exe_running(exe_name: str) -> bool:
+    if os.name != "nt" or not exe_name:
+        return False
+    stem = Path(exe_name).stem
+    try:
+        out = subprocess.check_output(
+            [
+                "powershell.exe",
+                "-NoProfile",
+                "-Command",
+                f"if (Get-Process -Name '{stem}' -ErrorAction SilentlyContinue) {{ 'RUNNING' }}",
+            ],
+            creationflags=subprocess.CREATE_NO_WINDOW,
+            text=True,
+            errors="replace",
+        )
+        return "RUNNING" in out
+    except Exception:
+        return False
+
+
+def launch_exe_as_admin(exe_path: Path) -> tuple[bool, str]:
+    if os.name != "nt":
+        return False, "Unsupported OS"
+    resolved = Path(exe_path).resolve()
+    if not resolved.exists():
+        return False, f"File not found: {resolved}"
+
+    try:
+        if is_process_admin():
+            subprocess.Popen(
+                [str(resolved)],
+                cwd=str(resolved.parent),
+                creationflags=subprocess.CREATE_NEW_CONSOLE,
+            )
+            return True, "Started (inherited Admin)"
+
+        if _shell32 is not None:
+            rc = _shell32.ShellExecuteW(
+                None,
+                "runas",
+                str(resolved),
+                None,
+                str(resolved.parent),
+                1,
+            )
+            code = int(rc) if rc is not None else 0
+            if code > 32:
+                return True, f"Started elevated (code {code})"
+        else:
+            code = 0
+
+        ps_cmd = (
+            f"Start-Process -FilePath '{str(resolved)}' "
+            f"-WorkingDirectory '{str(resolved.parent)}' -Verb RunAs"
+        )
+        res = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-Command", ps_cmd],
+            creationflags=subprocess.CREATE_NO_WINDOW,
+            capture_output=True,
+            text=True,
+        )
+        if res.returncode == 0:
+            return True, "Started elevated via PowerShell"
+        return False, f"ShellExecuteW={code}, PS={res.stderr.strip()}"
+    except Exception as exc:
+        return False, str(exc)
+
+
+def stop_exe_as_admin(exe_name: str, wait_timeout: float = 6.0) -> bool:
+    if os.name != "nt" or not exe_name:
+        return False
+    if not is_exe_running(exe_name):
+        return True
+
+    stem = Path(exe_name).stem
+    try:
+        subprocess.run(
+            [
+                "powershell.exe",
+                "-NoProfile",
+                "-Command",
+                f"Stop-Process -Name '{stem}' -Force -ErrorAction SilentlyContinue",
+            ],
+            creationflags=subprocess.CREATE_NO_WINDOW,
+            capture_output=True,
+        )
+    except Exception:
+        pass
+
+    if is_exe_running(exe_name):
+        if _shell32 is not None:
+            rc = _shell32.ShellExecuteW(
+                None,
+                "runas",
+                "cmd.exe",
+                f'/c taskkill /F /T /IM "{exe_name}"',
+                None,
+                0,
+            )
+            if int(rc or 0) <= 32:
+                return False
+        else:
+            return False
+
+    deadline = time.time() + wait_timeout
+    while time.time() < deadline:
+        if not is_exe_running(exe_name):
+            time.sleep(0.3)
+            return True
+        time.sleep(0.2)
+
+    return not is_exe_running(exe_name)
+
+
+# =====================================================================
+# HOVER TOOLTIP WIDGET
+# =====================================================================
+
+class ToolTip:
+    def __init__(self, widget: tk.Widget, text: str, delay_ms: int = 450):
+        self.widget = widget
+        self.text = text
+        self.delay_ms = delay_ms
+        self.tip_window: tk.Toplevel | None = None
+        self.after_id: str | None = None
+
+        widget.bind("<Enter>", self._schedule, add="+")
+        widget.bind("<Leave>", self._hide, add="+")
+        widget.bind("<ButtonPress>", self._hide, add="+")
+
+    def _schedule(self, _event=None) -> None:
+        self._cancel()
+        self.after_id = self.widget.after(self.delay_ms, self._show)
+
+    def _cancel(self) -> None:
+        if self.after_id is not None:
+            try:
+                self.widget.after_cancel(self.after_id)
+            except Exception:
+                pass
+            self.after_id = None
+
+    def _show(self) -> None:
+        if self.tip_window or not self.widget.winfo_exists():
+            return
+        root = self.widget.winfo_toplevel()
+        theme = THEMES["dark" if getattr(root, "dark_mode", False) else "light"]
+
+        x = self.widget.winfo_rootx() + 14
+        y = self.widget.winfo_rooty() + self.widget.winfo_height() + 6
+
+        tw = tk.Toplevel(self.widget)
+        tw.wm_overrideredirect(True)
+        tw.wm_attributes("-topmost", True)
+        tw.configure(bg=theme["border"], padx=1, pady=1)
+
+        lbl = tk.Label(
+            tw,
+            text=self.text,
+            justify=tk.LEFT,
+            wraplength=340,
+            bg=theme["tip_bg"],
+            fg=theme["tip_fg"],
+            font=("Segoe UI", 8),
+            padx=8,
+            pady=5,
+        )
+        lbl.pack()
+        tw.update_idletasks()
+
+        screen_w = tw.winfo_screenwidth()
+        screen_h = tw.winfo_screenheight()
+        if x + tw.winfo_width() > screen_w - 12:
+            x = max(8, screen_w - tw.winfo_width() - 12)
+        if y + tw.winfo_height() > screen_h - 12:
+            y = max(8, self.widget.winfo_rooty() - tw.winfo_height() - 6)
+
+        tw.wm_geometry(f"+{x}+{y}")
+        self.tip_window = tw
+
+    def _hide(self, _event=None) -> None:
+        self._cancel()
+        if self.tip_window is not None:
+            try:
+                self.tip_window.destroy()
+            except Exception:
+                pass
+            self.tip_window = None
+
+
+def attach_tooltip(widget: tk.Widget, text: str) -> ToolTip:
+    return ToolTip(widget, text)
 
 
 # =====================================================================
@@ -214,7 +495,6 @@ def save_tube_memory(memory: dict[str, str]) -> None:
 
 
 def split_base_and_tube(default_sample_id: str) -> tuple[str, str]:
-    """Splits '85308824-EDTA1' -> ('85308824', 'EDTA1'). If no '-', returns (sid, 'EDTA1')."""
     sid = default_sample_id.strip()
     if "-" in sid:
         base, tube = sid.rsplit("-", 1)
@@ -246,7 +526,6 @@ def normalize_host_code(raw_name: str) -> str:
 
 
 def parse_smart_line(line: str) -> tuple[str, str, str, str] | None:
-    """Returns (code, value, unit, barcode_override)."""
     cleaned = line.strip()
     if not cleaned:
         return None
@@ -311,15 +590,76 @@ def group_by_barcode(
 
 
 # =====================================================================
-# PER-BARCODE PROTOCOL BUILDERS (Each tube = Orders[0].Order.SampleID)
+# STRICT SYSMEX CA-600 PROTOCOL VALIDATOR (Supports Single & Multi-Record Frames)
 # =====================================================================
 
-def wrap_astm_records(records: list[str]) -> list[bytes]:
+VALID_CA600_CODES = {"040", "041", "044", "050", "060", "610", "700"}
+
+
+def validate_ca600_frame(raw_frame: bytes, expected_fn: int) -> tuple[bool, str]:
+    """Enforces exact Sysmex CA-600 ASTM E1381/E1394 Class B receiver rules."""
+    if len(raw_frame) < 7 or raw_frame[0] != 0x02 or not raw_frame.endswith(b"\r\n"):
+        return False, "Invalid STX or CRLF framing"
+    if raw_frame[-6:-4] != b"\r\x03":
+        return False, "Missing <CR><ETX> before checksum"
+
+    body = raw_frame[1:-4]  # <FN><RECORD(s)><CR><ETX>
+    calc_cs = f"{sum(body) & 0xFF:02X}".encode("ascii")
+    wire_cs = raw_frame[-4:-2].upper()
+    if calc_cs != wire_cs:
+        return False, f"Checksum mismatch (got {wire_cs.decode()}, expected {calc_cs.decode()})"
+
+    fn_char = chr(body[0])
+    if not fn_char.isdigit() or int(fn_char) != expected_fn:
+        return False, f"Frame sequence mismatch (got {fn_char}, expected {expected_fn})"
+
+    raw_records = body[1:-2].decode("ascii", errors="replace").split("\r")
+    for record in raw_records:
+        record = record.strip()
+        if not record:
+            continue
+        fields = record.split("|")
+        rec_type = fields[0]
+
+        if rec_type == "H":
+            if len(fields) < 12 or fields[1] != r"\^&":
+                return False, "Malformed H delimiters"
+            if fields[4].strip() != "" or (len(fields) > 9 and fields[9].strip() != ""):
+                return False, f"CA-600 rejects non-empty Sender/Receiver in H record: {record}"
+            if len(fields) > 13 and fields[13].strip() != "":
+                return False, f"CA-600 rejects timestamp in H Field 14: {record}"
+
+        elif rec_type == "O":
+            if len(fields) < 12:
+                return False, "Truncated O record (<12 fields)"
+            if fields[2].strip() != "":
+                return False, f"CA-600 expects empty O Field 3 (SampleID), got '{fields[2]}'"
+            if not re.match(r"^\d{6}\^\d{2}\^.{15}\^[BME]$", fields[3]):
+                return False, f"Invalid CA-600 O Field 4 (Rack^Pos^15CharBarcode^Attr): '{fields[3]}'"
+            if fields[4].strip() != "":
+                for assay in fields[4].split("\\"):
+                    m = re.match(r"^\^\^\^(\d{3})\^(.{8})\^100$", assay)
+                    if not m or m.group(1) not in VALID_CA600_CODES:
+                        return False, f"CA-600 rejects invalid/unmapped assay '{assay}'"
+            if fields[11].strip() != "N":
+                return False, f"CA-600 expects ActionCode 'N', got '{fields[11]}'"
+
+    return True, "OK"
+
+
+# =====================================================================
+# PER-BARCODE PROTOCOL BUILDERS + PROTOCOL-AWARE FAULT INJECTION
+# =====================================================================
+
+def wrap_astm_records(records: list[str], corrupt_checksum: bool = False) -> list[bytes]:
     frames: list[bytes] = []
     for i, rec in enumerate(records, start=1):
         frame_num = i % 8
         body = f"{frame_num}{rec}\r\x03"
         cs = calculate_astm_checksum(body)
+        if corrupt_checksum and i == 2:
+            bad_val = (int(cs, 16) ^ 0xFF) & 0xFF
+            cs = f"{bad_val:02X}"
         frames.append(f"\x02{body}{cs}\r\n".encode("ascii"))
     return frames
 
@@ -334,74 +674,188 @@ def build_astm_frames(
     items: list[tuple[str, str, str]],
     use_carets: bool = False,
     ts: str | None = None,
+    fault: str = "None (Normal Clean Wire)",
 ) -> list[bytes]:
     ts = ts or datetime.now().strftime("%Y%m%d%H%M%S")
     prefix = "^^^" if use_carets else ""
     suffix = "^" if use_carets else ""
-    test_ids = "\\".join(f"{prefix}{c}{suffix}" for c, _, _ in items)
+    test_ids = "\\".join(f"{prefix}{c.lstrip('^')}{suffix}" for c, _, _ in items)
     form_no = barcode.split("-")[0] if "-" in barcode else barcode
-    records = [
-        rf"H|\^&|||{source_uid}|||||||P|1|{ts}",
-        f"P|1|{form_no}",
-        f"O|1|0001^01^{barcode}^B|{barcode}|{test_ids}|||||||N",
-    ]
-    for res_seq, (code, val, unit) in enumerate(items, start=1):
-        records.append(f"R|{res_seq}|{prefix}{code}{suffix}|{val}|{unit}||N||F||||{ts}")
-    records.append("L|1|N")
-    return wrap_astm_records(records)
 
+    records: list[str] = [rf"H|\^&|||{source_uid}|||||||P|1|{ts}"]
 
-def build_single_cobas_frames(
-    source_uid: str, barcode: str, items: list[tuple[str, str, str]], ts: str | None = None
-) -> list[bytes]:
-    ts = ts or datetime.now().strftime("%Y%m%d%H%M%S")
-    records = [
-        rf"H|\^&|||{source_uid}|||||||P||",
-        "P|1||||||||||||||",
-        f"O|1|{barcode}|1^0^1^^SAMPLE^NORMAL|ALL|R|{ts}|||||X||||||||||||||",
-    ]
+    if fault != "ASTM: Missing Patient (P) Record":
+        records.append(f"P|1|{form_no}")
+
+    if fault == "Cobas: Barcode No-Read (Rack/Cup fallback)":
+        records.append(f"O|1||0^0^1^^SAMPLE^SC|{test_ids}|||||||N")
+    else:
+        records.append(f"O|1|0001^01^{barcode}^B|{barcode}|{test_ids}|||||||N")
+
     for res_seq, (code, val, unit) in enumerate(items, start=1):
         clean_code = code.lstrip("^")
-        records.append(f"R|{res_seq}|^^^{clean_code}^^0|{val}|{unit}||N||F|||{ts}|{ts}")
-    records.append("L|1|")
-    return wrap_astm_records(records)
+        flag = "N"
+        out_val = val
+        if fault == "ASTM: Rerun Flag & Vote-Out ('R' + '----')":
+            if res_seq == 1:
+                flag = "R"
+            else:
+                out_val = "----"
+                flag = "A"
+        elif fault == "Cobas: Sample Short Alarm ('S' + C-record)":
+            flag = "S"
 
-def build_single_ca600_query_frames(
-    source_uid: str, barcode: str, rack: str = "0001", pos: str = "01", ts: str | None = None
+        records.append(f"R|{res_seq}|{prefix}{clean_code}{suffix}|{out_val}|{unit}||{flag}||F||||{ts}")
+
+        if fault == "Cobas: Sample Short Alarm ('S' + C-record)" and res_seq == 1:
+            records.append("C|1|I|52^Sample Short|I")
+
+    records.append("L|1|N")
+
+    if fault == "Cobas: Multi-Frame ETB (0x17) Split Record" and len(records) >= 4:
+        frames: list[bytes] = []
+        fn = 1
+        for rec in records:
+            if rec.startswith("R|1|") and len(rec) > 16:
+                mid = len(rec) // 2
+                part1 = f"{fn}{rec[:mid]}\x17"
+                cs1 = calculate_astm_checksum(part1)
+                frames.append(f"\x02{part1}{cs1}\r\n".encode("ascii"))
+                fn = (fn + 1) % 8
+
+                part2 = f"{fn}{rec[mid:]}\r\x03"
+                cs2 = calculate_astm_checksum(part2)
+                frames.append(f"\x02{part2}{cs2}\r\n".encode("ascii"))
+                fn = (fn + 1) % 8
+            else:
+                body = f"{fn}{rec}\r\x03"
+                cs = calculate_astm_checksum(body)
+                frames.append(f"\x02{body}{cs}\r\n".encode("ascii"))
+                fn = (fn + 1) % 8
+        return frames
+
+    return wrap_astm_records(records, corrupt_checksum=(fault == "Wire: Corrupt Checksum (Expect NAK 0x15)"))
+
+
+def build_ca600_frames(
+    source_uid: str,
+    barcode: str,
+    items: list[tuple[str, str, str]],
+    ts: str | None = None,
+    fault: str = "None (Normal Clean Wire)",
 ) -> list[bytes]:
     ts = ts or datetime.now().strftime("%Y%m%d%H%M%S")
+    assay_names = {
+        "040": "PT",
+        "041": "PT%",
+        "044": "PT INR",
+        "050": "PTT",
+        "060": "Fbg",
+        "610": "DDi",
+        "700": "+DDi",
+    }
+
+    if fault == "CA-600: Manual Unbarcoded Rack ('^M' + blank ID)":
+        spec_field = f"000001^01^{' ' * 15}^M"
+    else:
+        bc_15 = barcode.strip()[:15].rjust(15, " ")
+        spec_field = f"000001^01^{bc_15}^B"
+
+    dilution_suffix = "^2" if fault == "CA-600: Auto-Dilution Factor ('^2' instead of '^1')" else "^1"
+
+    def fmt_utid(raw_code: str, with_dilution: bool) -> str:
+        clean = raw_code.strip().lstrip("^").split("^")[0]
+        name = assay_names.get(clean, clean).ljust(8, " ")[:8]
+        base = f"^^^{clean}^{name}^100"
+        return f"{base}{dilution_suffix}" if with_dilution else base
+
+    test_ids = "\\".join(fmt_utid(c, False) for c, _, _ in items)
     records = [
-        rf"H|\^&|||{source_uid}|||||||P|LIS02-A2|{ts}",
-        f"Q|1|{rack}^{pos}^{barcode}^B||^^^ALL||||||||N",
-        "L|1|N",
+        r"H|\^&|||CA-600^ 00-07||||||||1",
+        "P|1",
+        f"O|1||{spec_field}|{test_ids}|R||||||N",
     ]
-    return wrap_astm_records(records)
+    for res_seq, (code, val, unit) in enumerate(items, start=1):
+        out_val = val
+        flag = "N"
+        if fault == "CA-600: Clot Error ('-----' + Abnormal 'A')":
+            out_val = "-----"
+            flag = "A"
+        records.append(f"R|{res_seq}|{fmt_utid(code, True)}|{out_val}|{unit}||{flag}||F||||{ts}")
+    records.append("L|1|N")
+    return wrap_astm_records(records, corrupt_checksum=(fault == "Wire: Corrupt Checksum (Expect NAK 0x15)"))
+
+
+def build_query_frames(
+    proto: str,
+    source_uid: str,
+    barcode: str,
+    rack: str = "000001",
+    pos: str = "01",
+    ts: str | None = None,
+    fault: str = "None (Normal Clean Wire)",
+) -> list[bytes]:
+    ts = ts or datetime.now().strftime("%Y%m%d%H%M%S")
+    if proto == "5":
+        rack_fmt = rack.strip().zfill(6)[-6:]
+        pos_fmt = pos.strip().zfill(2)[-2:]
+        if fault == "CA-600: Manual Unbarcoded Rack ('^M' + blank ID)":
+            spec_field = f"{rack_fmt}^{pos_fmt}^{' ' * 15}^M"
+        else:
+            bc_15 = barcode.strip()[:15].rjust(15, " ")
+            spec_field = f"{rack_fmt}^{pos_fmt}^{bc_15}^B"
+        records = [
+            r"H|\^&|||CA-600^ 00-07||||||||1",
+            f"Q|1|{spec_field}||^^^ALL||||||||N",
+            "L|1|N",
+        ]
+    else:
+        records = [
+            rf"H|\^&|||{source_uid}|||||||P|1|{ts}",
+            f"Q|1|^{barcode}||^^^ALL||||||||O",
+            "L|1|N",
+        ]
+    return wrap_astm_records(records, corrupt_checksum=(fault == "Wire: Corrupt Checksum (Expect NAK 0x15)"))
+
 
 def build_hl7(
     source_uid: str,
     barcode: str,
     items: list[tuple[str, str, str]],
     ts: str | None = None,
+    fault: str = "None (Normal Clean Wire)",
 ) -> bytes:
     ts = ts or datetime.now().strftime("%Y%m%d%H%M%S")
+    ctrl_id = "DUP-MSG-0001" if fault == "HL7: Duplicate MSH-10 Control ID" else barcode
     segments = [
-        f"MSH|^~\\&|{source_uid}|LAB|CHIRON|LIS|{ts}||ORU^R01|{barcode}|P|2.5",
+        f"MSH|^~\\&|{source_uid}|LAB|CHIRON|LIS|{ts}||ORU^R01|{ctrl_id}|P|2.5",
         "PID|1",
         f"OBR|1|{barcode}|{barcode}|PANEL|||{ts}",
     ]
     for idx, (code, val, unit) in enumerate(items, start=1):
-        segments.append(f"OBX|{idx}|NM|{code}||{val}|{unit}|||||F|||{ts}")
+        if fault == "HL7: Below-Linearity String OBX ('ST' + '<0.5')" and idx == 1:
+            segments.append(f"OBX|{idx}|ST|{code}||<0.5|{unit}||L|||F|||{ts}")
+        else:
+            segments.append(f"OBX|{idx}|NM|{code}||{val}|{unit}|||||F|||{ts}")
     body = "\r".join(segments) + "\r"
+    if fault == "Wire: Corrupt Checksum (Expect NAK 0x15)":
+        return b"\x0b" + body.encode("ascii", errors="replace") + b"\r"
     return b"\x0b" + body.encode("ascii", errors="replace") + b"\x1c\r"
 
 
 def build_single_beckman_frame(
-    barcode: str, items: list[tuple[str, str, str]], ts: str | None = None
+    barcode: str,
+    items: list[tuple[str, str, str]],
+    ts: str | None = None,
+    fault: str = "None (Normal Clean Wire)",
 ) -> bytes:
     padded_sample = f"{barcode:<26}"[:26]
     demographics_pad = " " * 126
     blocks = [f"{c:>3}"[:3] + f"{v:>6}"[:6] + " " for c, v, _ in items]
-    payload = f"D 01000101 0001{padded_sample}00001{demographics_pad}E" + "".join(blocks)
+    if fault == "Beckman AU: Truncated Header (Missing 'E' marker)":
+        payload = f"D 01000101 0001{padded_sample[:14]}" + "".join(blocks)
+    else:
+        payload = f"D 01000101 0001{padded_sample}00001{demographics_pad}E" + "".join(blocks)
     return b"\x02" + payload.encode("ascii") + b"\x03"
 
 
@@ -412,24 +866,39 @@ def build_payload(
     results: list[tuple[str, str, str, str]],
     use_carets: bool,
     ts: str | None = None,
+    fault: str = "None (Normal Clean Wire)",
 ) -> list[tuple[str, list[bytes] | bytes]]:
-    """Returns a list of (barcode, payload) batches so every barcode is sent as Orders[0]."""
     batches: list[tuple[str, list[bytes] | bytes]] = []
     for barcode, items in group_by_barcode(default_sample_id, results):
-        if proto in ("1", "5"):
-            batches.append((barcode, build_astm_frames(source_uid, barcode, items, True if proto == "5" else use_carets, ts=ts)))
+        if proto == "5":
+            batches.append((barcode, build_ca600_frames(source_uid, barcode, items, ts=ts, fault=fault)))
+        elif proto in ("1", "4"):
+            batches.append(
+                (barcode, build_astm_frames(source_uid, barcode, items, True if proto == "4" else use_carets, ts=ts, fault=fault))
+            )
         elif proto == "2":
-            batches.append((barcode, build_hl7(source_uid, barcode, items, ts=ts)))
+            batches.append((barcode, build_hl7(source_uid, barcode, items, ts=ts, fault=fault)))
         elif proto == "3":
-            batches.append((barcode, build_single_beckman_frame(barcode, items, ts=ts)))
-        else:
-            batches.append((barcode, build_single_cobas_frames(source_uid, barcode, items, ts=ts)))
+            batches.append((barcode, build_single_beckman_frame(barcode, items, ts=ts, fault=fault)))
     return batches
 
 
 # =====================================================================
-# TRANSPORTS
+# TRANSPORTS (With Optional Moxa NPort Serial-to-Ethernet Fragmentation)
 # =====================================================================
+
+def send_with_optional_moxa(raw_send_fn, data: bytes, moxa_mode: bool) -> None:
+    if not moxa_mode or len(data) <= 12:
+        raw_send_fn(data)
+        return
+    idx = 0
+    while idx < len(data):
+        chunk_len = random.randint(12, 28)
+        chunk = data[idx : idx + chunk_len]
+        raw_send_fn(chunk)
+        idx += chunk_len
+        time.sleep(len(chunk) * 0.00105)
+
 
 class TcpClientSession:
     def __init__(self, host: str, port: int):
@@ -488,11 +957,6 @@ class TcpClientSession:
 # =====================================================================
 
 class TubeAssignmentDialog(tk.Toplevel):
-    """
-    Modal dialog allowing per-test tube selection (EDTA1, SST1, FLU1, etc.)
-    and selective inclusion before transmitting a batch.
-    """
-
     def __init__(
         self,
         parent: tk.Tk,
@@ -502,8 +966,8 @@ class TubeAssignmentDialog(tk.Toplevel):
     ):
         super().__init__(parent)
         self.title("Assign Tubes & Review Batch Barcodes")
-        self.geometry("740x480")
-        self.minsize(660, 380)
+        self.geometry("760x500")
+        self.minsize(680, 380)
         self.transient(parent)
         self.grab_set()
 
@@ -526,7 +990,7 @@ class TubeAssignmentDialog(tk.Toplevel):
         self.geometry(f"+{max(0, x)}+{max(0, y)}")
 
     def _build_ui(self, results: list[tuple[str, str, str, str]]) -> None:
-        top_bar = ttk.Frame(self, padding=(12, 10, 12, 6))
+        top_bar = ttk.Frame(self, padding=(14, 12, 14, 6))
         top_bar.pack(fill=tk.X)
 
         ttk.Label(
@@ -544,7 +1008,7 @@ class TubeAssignmentDialog(tk.Toplevel):
         ).pack(side=tk.LEFT, padx=(0, 6))
         ttk.Button(bulk_frame, text="Apply", command=self._apply_bulk_tube).pack(side=tk.LEFT)
 
-        container = ttk.Frame(self, padding=(12, 4, 12, 4))
+        container = ttk.Frame(self, padding=(14, 4, 14, 4))
         container.pack(fill=tk.BOTH, expand=True)
 
         header = ttk.Frame(container)
@@ -593,7 +1057,7 @@ class TubeAssignmentDialog(tk.Toplevel):
             combo = ttk.Combobox(scroll_inner, textvariable=tube_var, values=COMMON_TUBES, width=16)
             combo.grid(row=idx, column=4, padx=(0, 12), pady=3, sticky="w")
 
-            lbl_prev = ttk.Label(scroll_inner, textvariable=preview_var, width=26, font=("Consolas", 9), foreground="#0b5394")
+            lbl_prev = ttk.Label(scroll_inner, textvariable=preview_var, width=26, font=("Consolas", 9), foreground=self.theme["accent"])
             lbl_prev.grid(row=idx, column=5, pady=3, sticky="w")
 
             def _make_updater(t_var=tube_var, p_var=preview_var):
@@ -615,7 +1079,7 @@ class TubeAssignmentDialog(tk.Toplevel):
                 }
             )
 
-        footer = ttk.Frame(self, padding=(12, 8, 12, 12))
+        footer = ttk.Frame(self, padding=(14, 10, 14, 14))
         footer.pack(fill=tk.X)
 
         sel_btns = ttk.Frame(footer)
@@ -661,7 +1125,162 @@ class TubeAssignmentDialog(tk.Toplevel):
 
 
 # =====================================================================
-# FORCED AUTO-UPDATER & CHANGELOG DIALOG (GitHub Releases)
+# BUILT-IN USER MANUAL & PROTOCOL REFERENCE MODAL
+# =====================================================================
+
+class UserManualDialog(tk.Toplevel):
+    SECTIONS = {
+        "1. Quick Start Guide": """CHIRON LIS SIMULATOR — QUICK START GUIDE
+
+1. LAUNCHING & MANAGING CHIRON DRIVERS (Section 0 — Top Bar)
+   • Use the 'Chiron Driver' bar to pick any installed driver under C:\\chiron.
+   • Click '▶ Start (Admin)' or '↻ Restart' to launch the driver elevated with its
+     correct working folder—no need to open File Explorer or right-click Run as Admin.
+
+2. MOXA NPORT HARDWARE SIMULATOR ('🔌 Moxa Sim' Button)
+   • Click '🔌 Moxa Sim' in the top bar to open the standalone Moxa NPort 5110/5150
+     Serial-to-Ethernet Simulator.
+   • Point Chiron-LIS-Simulator (TCP Client) to Moxa's Analyzer Bridge port (50551),
+     and point the Chiron driver to Moxa's Host TCP port (50550) to test the complete
+     3-node lab workflow (Analyzer -> Moxa -> Chiron).
+
+3. SELECT YOUR ANALYZER PROTOCOL (Section 1)
+   • Siemens CA-600 / CS-2500 (Bidir ASTM): Coagulation analyzer wire format (Port 7060).
+   • Cobas e411 / c311 (Roche ASTM): Chemistry / Immunoassay format (Port 7080).
+   • ASTM (Standard E1381/E1394): Standard bidirectional / unidirectional ASTM (Port 7010).
+   • HL7 (v2.x MLLP) & Beckman AU Native ASCII: Specialized transport formats.
+
+4. BIDIRECTIONAL ORDER DOWNLOAD (QUERY ORDERS) & PUSH SAMPLE
+   • Enter a full tube barcode (e.g. 85308841-CIT1) or bare requisition # (85308841).
+   • Click 'QUERY ORDERS' to download pending orders, click 'Generate Results', then
+     click 'PUSH SAMPLE' to transmit results back to Chiron.""",
+
+        "2. Analyzer Wire Specs": """WIRE PROTOCOL & FRAMING SPECIFICATIONS
+
+1. SYSMEX CA-600 / CS-2500 (Protocol 5 — Strict Class B ASTM)
+   • Query (Analyzer -> Host):
+       H|\\^&|||CA-600^ 00-07||||||||1
+       Q|1|000001^01^  85308841-CIT1^B||^^^ALL||||||||N
+       L|1|N
+   • Host Order Reply (Host -> Analyzer):
+       H|\\^&|||||||||||1
+       P|1|85308841|||Patient^Name
+       O|1||000001^01^  85308841-CIT1^B|^^^040^PT      ^100\\^^^050^PTT     ^100|R|...|||||N
+       L|1|N
+   • Result Upload (Analyzer -> Host):
+       Specimen ID is placed in O Field 4 (InstrumentSpecimenID) with 6-digit rack,
+       2-digit position, and 15-char right-aligned barcode.
+       Assay Codes: 040 (PT), 041 (PT%), 044 (PT INR), 050 (PTT), 060 (Fbg),
+                    610 (DDi), 700 (+DDi).
+
+2. ROCHE COBAS c 311 / e 411 (Protocol 4)
+   • Uses ^^^<Code>^ framing and places Specimen ID in O Field 3 (SampleID).
+   • No-order response uses ActionCode 'C' (O|1|<barcode>|0||R||||||C).""",
+
+        "3. Moxa NPort & Hardware": """TESTING MOXA NPORT SERIAL-TO-ETHERNET BRIDGES
+
+1. STANDALONE MOXA NPORT SIMULATOR ('🔌 Moxa Sim')
+   • Reproduces Moxa's Serial Settings (9600, 8-N-1), Operating Settings (TCP Server /
+     TCP Client, Inactivity Time, Max Connection), and Data Packing (Packing Length,
+     Delimiter 1 & 2, Force Transmit ms).
+   • Use 'Preset: Clinic 1ms Bug' to reproduce 1ms packet fragmentation at 9600 baud,
+     or 'Preset: Clean Lab' (Force Transmit = 10ms).
+
+2. BUILT-IN MOXA 9600-BAUD BRIDGE CHECKBOX
+   • Quick single-app toggle that fragments outbound frames into 12–28 byte TCP chunks
+     paced at 9600 baud.""",
+
+        "4. Fault Injection": """PROTOCOL-AWARE REALISTIC FAULT INJECTION
+
+The 'Fault Injection' dropdown in Section 1 dynamically loads real-world hardware and
+protocol edge cases tailored to the selected analyzer:
+
+1. UNIVERSAL WIRE & MOXA FAULTS
+   • Wire: Corrupt Checksum -> Flips hex checksum on Frame 2; driver must reply NAK (0x15).
+   • Wire: ENQ Line Collision -> Sends 0x05 back when Chiron sends 0x05 during download.
+   • Wire: Mid-Transmission Socket Drop -> Drops TCP socket before EOT.
+   • Wire: 16s Inter-Frame Timeout Stall -> Stalls 16s mid-stream to test timeout recovery.
+
+2. SIEMENS CA-600 / CS-2500 FAULTS
+   • CA-600: Clot Error ('-----' + Abnormal 'A')
+   • CA-600: Manual Unbarcoded Rack ('^M' + blank ID)
+   • CA-600: Auto-Dilution Factor ('^2' instead of '^1')
+   • CA-600: Reject Host Order (NAK 0x15 on O frame)
+
+3. ROCHE COBAS / ASTM / HL7 / BECKMAN AU FAULTS
+   • Cobas: Sample Short Alarm ('S' + C-record) & Multi-Frame ETB (0x17) Split Record
+   • ASTM: Rerun Flag & Vote-Out ('R' + '----') & Missing Patient (P) Record
+   • HL7: Below-Linearity String OBX ('ST' + '<0.5') & Duplicate MSH-10 Control ID
+   • Beckman AU: Truncated Header (Missing 'E' marker)""",
+    }
+
+    def __init__(self, parent: tk.Tk):
+        super().__init__(parent)
+        self.title(f"User Manual & Protocol Reference — Chiron LIS Simulator v{APP_VERSION}")
+        self.geometry("760x540")
+        self.minsize(640, 420)
+        self.transient(parent)
+
+        self.theme = THEMES["dark" if getattr(parent, "dark_mode", False) else "light"]
+        self.configure(bg=self.theme["bg"])
+
+        outer = ttk.Frame(self, padding=14)
+        outer.pack(fill=tk.BOTH, expand=True)
+
+        hdr = ttk.Frame(outer)
+        hdr.pack(fill=tk.X, pady=(0, 10))
+        ttk.Label(
+            hdr,
+            text="Chiron LIS Simulator — User Manual & Wire Reference",
+            font=("Segoe UI", 12, "bold"),
+        ).pack(side=tk.LEFT)
+        ttk.Label(
+            hdr,
+            text=f"v{APP_VERSION}",
+            font=("Segoe UI", 9, "bold"),
+            foreground=self.theme["accent"],
+        ).pack(side=tk.RIGHT)
+
+        notebook = ttk.Notebook(outer)
+        notebook.pack(fill=tk.BOTH, expand=True, pady=(0, 10))
+
+        for tab_title, content in self.SECTIONS.items():
+            tab = ttk.Frame(notebook, padding=8)
+            notebook.add(tab, text=tab_title)
+
+            txt = scrolledtext.ScrolledText(
+                tab,
+                font=("Consolas", 9),
+                wrap=tk.WORD,
+                bg=self.theme["input_bg"],
+                fg=self.theme["input_fg"],
+                insertbackground=self.theme["input_fg"],
+                highlightbackground=self.theme["border"],
+                padx=10,
+                pady=10,
+            )
+            txt.pack(fill=tk.BOTH, expand=True)
+            txt.insert("1.0", content.strip())
+            txt.configure(state=tk.DISABLED)
+
+        footer = ttk.Frame(outer)
+        footer.pack(fill=tk.X)
+        ttk.Label(
+            footer,
+            text="Tip: Hover over any button, checkbox, or field in the main window for quick inline help.",
+            font=("Segoe UI", 8),
+            foreground=self.theme["muted"],
+        ).pack(side=tk.LEFT)
+        ttk.Button(footer, text="Close Manual", command=self.destroy).pack(side=tk.RIGHT)
+
+        self.update_idletasks()
+        x = parent.winfo_x() + (parent.winfo_width() - self.winfo_width()) // 2
+        y = parent.winfo_y() + (parent.winfo_height() - self.winfo_height()) // 2
+        self.geometry(f"+{max(0, x)}+{max(0, y)}")
+
+
+# =====================================================================
+# FORCED AUTO-UPDATER (Multi-EXE Release Asset Support) & CHANGELOG DIALOG
 # =====================================================================
 
 def _parse_semver(v: str) -> tuple[int, ...]:
@@ -686,21 +1305,32 @@ def fetch_latest_github_release(repo: str) -> dict | None:
         tag = str(data.get("tag_name", "")).strip()
         changelog = str(data.get("body", "")).strip() or "No release notes provided."
         assets = data.get("assets", [])
-        exe_url = ""
+
+        exe_assets: dict[str, str] = {}
         for asset in assets:
-            name = str(asset.get("name", "")).lower()
-            if name.endswith(".exe"):
-                exe_url = str(asset.get("browser_download_url", ""))
-                break
-        if tag and exe_url and _parse_semver(tag) > _parse_semver(APP_VERSION):
+            name = str(asset.get("name", "")).strip()
+            if name.lower().endswith(".exe"):
+                exe_assets[name] = str(asset.get("browser_download_url", ""))
+
+        primary_url = next(
+            (u for n, u in exe_assets.items() if "moxa" not in n.lower()),
+            next(iter(exe_assets.values()), ""),
+        )
+        companion_exes = {
+            n: u for n, u in exe_assets.items() if u != primary_url
+        }
+
+        if tag and primary_url and _parse_semver(tag) > _parse_semver(APP_VERSION):
             return {
                 "version": tag,
                 "changelog": changelog,
-                "download_url": exe_url,
+                "download_url": primary_url,
+                "companions": companion_exes,
             }
     except Exception:
         pass
     return None
+
 
 def fetch_all_github_releases(repo: str) -> list[dict]:
     if not repo or "YOUR_GITHUB_USERNAME" in repo:
@@ -731,7 +1361,7 @@ def fetch_all_github_releases(repo: str) -> list[dict]:
 
 
 class ForcedUpdateDialog(tk.Toplevel):
-    """Non-dismissible modal that displays the changelog and forces update installation."""
+    """Non-dismissible modal that downloads primary + companion EXEs and restarts."""
 
     def __init__(self, parent: tk.Tk, release_info: dict):
         super().__init__(parent)
@@ -752,9 +1382,147 @@ class ForcedUpdateDialog(tk.Toplevel):
 
         self.after(300, self._start_download)
 
-class ChangelogHistoryDialog(tk.Toplevel):
-    """Scrollable viewer showing all previous GitHub release changelogs."""
+    def _build_ui(self) -> None:
+        frame = ttk.Frame(self, padding=16)
+        frame.pack(fill=tk.BOTH, expand=True)
 
+        ttk.Label(
+            frame,
+            text=f"A new version ({self.release_info['version']}) is required",
+            font=("Segoe UI", 12, "bold"),
+            foreground="#b71c1c",
+        ).pack(anchor="w")
+
+        companions = list(self.release_info.get("companions", {}).keys())
+        extra_txt = f"  (+ {', '.join(companions)})" if companions else ""
+        ttk.Label(
+            frame,
+            text=f"Installed: v{APP_VERSION}  →  Latest: {self.release_info['version']}{extra_txt}",
+            font=("Segoe UI", 9),
+        ).pack(anchor="w", pady=(2, 10))
+
+        ttk.Label(frame, text="Changelog / What's New:", font=("Segoe UI", 9, "bold")).pack(anchor="w")
+
+        notes_box = scrolledtext.ScrolledText(
+            frame, height=12, font=("Segoe UI", 9), wrap=tk.WORD, bg="#f8f9fa"
+        )
+        notes_box.pack(fill=tk.BOTH, expand=True, pady=(4, 12))
+        notes_box.insert("1.0", self.release_info["changelog"])
+        notes_box.configure(state=tk.DISABLED)
+
+        self.status_var = tk.StringVar(value="Preparing download...")
+        ttk.Label(frame, textvariable=self.status_var, font=("Segoe UI", 9)).pack(anchor="w")
+
+        self.progress = ttk.Progressbar(frame, mode="determinate", maximum=100)
+        self.progress.pack(fill=tk.X, pady=(4, 10))
+
+        self.retry_btn = ttk.Button(frame, text="Retry Download", command=self._start_download)
+
+    def _start_download(self) -> None:
+        self.retry_btn.pack_forget()
+        self.progress["value"] = 0
+        self.status_var.set("Downloading update...")
+        threading.Thread(target=self._download_worker, daemon=True).start()
+
+    def _download_worker(self) -> None:
+        if not getattr(sys, "frozen", False):
+            self.after(
+                0,
+                lambda: self.status_var.set(
+                    "Running from .py source — build .exe to test binary self-replacement."
+                ),
+            )
+            return
+
+        current_exe = Path(sys.executable).resolve()
+        staged_exe = current_exe.with_name(current_exe.name + ".new")
+        url = self.release_info["download_url"]
+        companions: dict[str, str] = self.release_info.get("companions", {})
+
+        try:
+            # 1. Download any companion executables (e.g. Moxa-NPort-Simulator.exe)
+            for comp_name, comp_url in companions.items():
+                target_path = current_exe.with_name(comp_name)
+                self.after(0, lambda n=comp_name: self.status_var.set(f"Downloading companion tool: {n}..."))
+                req_c = urllib.request.Request(comp_url, headers={"User-Agent": "Chiron-LIS-Simulator-Updater"})
+                with urllib.request.urlopen(req_c, timeout=30.0) as resp_c:
+                    with target_path.open("wb") as out_c:
+                        while True:
+                            chunk = resp_c.read(65536)
+                            if not chunk:
+                                break
+                            out_c.write(chunk)
+
+            # 2. Download primary Chiron-LIS-Simulator.exe
+            req = urllib.request.Request(url, headers={"User-Agent": "Chiron-LIS-Simulator-Updater"})
+            with urllib.request.urlopen(req, timeout=30.0) as resp:
+                total = int(resp.headers.get("Content-Length") or 0)
+                downloaded = 0
+                with staged_exe.open("wb") as out_f:
+                    while True:
+                        chunk = resp.read(65536)
+                        if not chunk:
+                            break
+                        out_f.write(chunk)
+                        downloaded += len(chunk)
+                        if total > 0:
+                            pct = min(100, int(downloaded * 100 / total))
+                            self.after(
+                                0,
+                                lambda p=pct, d=downloaded, t=total: (
+                                    self.progress.configure(value=p),
+                                    self.status_var.set(
+                                        f"Downloading {current_exe.name}... {p}% ({d // 1024:,} KB / {t // 1024:,} KB)"
+                                    ),
+                                ),
+                            )
+
+            self.after(0, lambda: self.status_var.set("Installing update & restarting..."))
+            self.after(400, lambda: self._apply_and_restart(current_exe, staged_exe))
+
+        except Exception as exc:
+            self.after(
+                0,
+                lambda e=exc: (
+                    self.status_var.set(f"Download failed: {e}"),
+                    self.retry_btn.pack(anchor="e"),
+                ),
+            )
+
+    def _apply_and_restart(self, current_exe: Path, staged_exe: Path) -> None:
+        bat_path = current_exe.with_name("_chiron_sim_update.bat")
+        bat_script = f"""@echo off
+set /a tries=0
+:retry
+timeout /t 1 /nobreak >nul
+set /a tries+=1
+del /f /q "{current_exe}" >nul 2>&1
+if exist "{current_exe}" (
+    if %tries% LSS 20 goto retry
+    exit /b 1
+)
+move /y "{staged_exe}" "{current_exe}" >nul 2>&1
+if not exist "{current_exe}" exit /b 1
+start "" /d "{current_exe.parent}" "{current_exe}"
+del "%~f0"
+"""
+        bat_path.write_text(bat_script, encoding="utf-8")
+        clean_env = {
+            k: v
+            for k, v in os.environ.items()
+            if not k.startswith(("_PYI_", "_MEI", "TCL_", "TK_"))
+        }
+        subprocess.Popen(
+            ["cmd.exe", "/c", str(bat_path)],
+            cwd=str(current_exe.parent),
+            env=clean_env,
+            creationflags=subprocess.CREATE_NO_WINDOW | subprocess.DETACHED_PROCESS,
+            close_fds=True,
+        )
+        os._exit(0)
+
+
+class ChangelogHistoryDialog(tk.Toplevel):
     def __init__(self, parent: tk.Tk):
         super().__init__(parent)
         self.title(f"Release History & Changelogs (Current: v{APP_VERSION})")
@@ -821,128 +1589,6 @@ class ChangelogHistoryDialog(tk.Toplevel):
                 self.text_box.insert(tk.END, rel["changelog"] + "\n")
         self.text_box.configure(state=tk.DISABLED)
 
-    def _build_ui(self) -> None:
-        frame = ttk.Frame(self, padding=16)
-        frame.pack(fill=tk.BOTH, expand=True)
-
-        ttk.Label(
-            frame,
-            text=f"A new version ({self.release_info['version']}) is required",
-            font=("Segoe UI", 12, "bold"),
-            foreground="#b71c1c",
-        ).pack(anchor="w")
-
-        ttk.Label(
-            frame,
-            text=f"Installed version: v{APP_VERSION}  →  Latest version: {self.release_info['version']}",
-            font=("Segoe UI", 9),
-        ).pack(anchor="w", pady=(2, 10))
-
-        ttk.Label(frame, text="Changelog / What's New:", font=("Segoe UI", 9, "bold")).pack(anchor="w")
-
-        notes_box = scrolledtext.ScrolledText(
-            frame, height=12, font=("Segoe UI", 9), wrap=tk.WORD, bg="#f8f9fa"
-        )
-        notes_box.pack(fill=tk.BOTH, expand=True, pady=(4, 12))
-        notes_box.insert("1.0", self.release_info["changelog"])
-        notes_box.configure(state=tk.DISABLED)
-
-        self.status_var = tk.StringVar(value="Preparing download...")
-        ttk.Label(frame, textvariable=self.status_var, font=("Segoe UI", 9)).pack(anchor="w")
-
-        self.progress = ttk.Progressbar(frame, mode="determinate", maximum=100)
-        self.progress.pack(fill=tk.X, pady=(4, 10))
-
-        self.retry_btn = ttk.Button(frame, text="Retry Download", command=self._start_download)
-
-    def _start_download(self) -> None:
-        self.retry_btn.pack_forget()
-        self.progress["value"] = 0
-        self.status_var.set("Downloading update...")
-        threading.Thread(target=self._download_worker, daemon=True).start()
-
-    def _download_worker(self) -> None:
-        if not getattr(sys, "frozen", False):
-            self.after(
-                0,
-                lambda: self.status_var.set(
-                    "Running from .py source — build .exe to test binary self-replacement."
-                ),
-            )
-            return
-
-        current_exe = Path(sys.executable).resolve()
-        staged_exe = current_exe.with_name(current_exe.name + ".new")
-        url = self.release_info["download_url"]
-
-        try:
-            req = urllib.request.Request(url, headers={"User-Agent": "Chiron-LIS-Simulator-Updater"})
-            with urllib.request.urlopen(req, timeout=30.0) as resp:
-                total = int(resp.headers.get("Content-Length") or 0)
-                downloaded = 0
-                with staged_exe.open("wb") as out_f:
-                    while True:
-                        chunk = resp.read(65536)
-                        if not chunk:
-                            break
-                        out_f.write(chunk)
-                        downloaded += len(chunk)
-                        if total > 0:
-                            pct = min(100, int(downloaded * 100 / total))
-                            self.after(
-                                0,
-                                lambda p=pct, d=downloaded, t=total: (
-                                    self.progress.configure(value=p),
-                                    self.status_var.set(
-                                        f"Downloading update... {p}% ({d // 1024:,} KB / {t // 1024:,} KB)"
-                                    ),
-                                ),
-                            )
-
-            self.after(0, lambda: self.status_var.set("Installing update & restarting..."))
-            self.after(400, lambda: self._apply_and_restart(current_exe, staged_exe))
-
-        except Exception as exc:
-            self.after(
-                0,
-                lambda e=exc: (
-                    self.status_var.set(f"Download failed: {e}"),
-                    self.retry_btn.pack(anchor="e"),
-                ),
-            )
-
-    def _apply_and_restart(self, current_exe: Path, staged_exe: Path) -> None:
-        bat_path = current_exe.with_name("_chiron_sim_update.bat")
-        bat_script = f"""@echo off
-set /a tries=0
-:retry
-timeout /t 1 /nobreak >nul
-set /a tries+=1
-del /f /q "{current_exe}" >nul 2>&1
-if exist "{current_exe}" (
-    if %tries% LSS 20 goto retry
-    exit /b 1
-)
-move /y "{staged_exe}" "{current_exe}" >nul 2>&1
-if not exist "{current_exe}" exit /b 1
-start "" /d "{current_exe.parent}" "{current_exe}"
-del "%~f0"
-"""
-        bat_path.write_text(bat_script, encoding="utf-8")
-        clean_env = {
-            k: v
-            for k, v in os.environ.items()
-            if not k.startswith(("_PYI_", "_MEI", "TCL_", "TK_"))
-        }
-        subprocess.Popen(
-            ["cmd.exe", "/c", str(bat_path)],
-            cwd=str(current_exe.parent),
-            env=clean_env,
-            creationflags=subprocess.CREATE_NO_WINDOW | subprocess.DETACHED_PROCESS,
-            close_fds=True,
-        )
-        os._exit(0)
-
 
 # =====================================================================
 # DESKTOP GUI APPLICATION
@@ -952,12 +1598,15 @@ class LisSimulatorGUI(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title(f"Universal LIS / Chiron Protocol & Transport Simulator (v{APP_VERSION})")
-        self.geometry("1150x760")
-        self.minsize(980, 650)
+        self.geometry("1240x800")
+        self.minsize(1040, 660)
 
         SAMPLES_DIR.mkdir(parents=True, exist_ok=True)
         self.tube_memory = load_tube_memory()
         self.log_queue: queue.Queue[str] = queue.Queue()
+        self.io_lock = threading.Lock()
+        self._closing = False
+
         self.tcp_session: TcpClientSession | None = None
         self.tcp_session_key: tuple[str, int] | None = None
         self.tcp_server_sock: socket.socket | None = None
@@ -966,65 +1615,94 @@ class LisSimulatorGUI(tk.Tk):
         self.is_connected: bool = False
         self.push_counter: dict[str, int] = {}
         self.saved_files: list[Path] = []
+        self.filtered_files: list[Path] = []
+        self.driver_map: dict[str, Path] = {}
 
         self.settings = load_settings()
         self.dark_mode = bool(self.settings.get("dark_mode", False))
+        self.watched_dir = PROTOCOL_DRIVER_DIRS.get("5", r"C:\chiron\Chiron.Instrument.SiemensCA600")
 
         self._build_ui()
         self._apply_theme()
+        self._refresh_driver_list()
         self._refresh_sample_list()
         self.after(100, self._drain_log_queue)
+        self.after(1500, self._poll_driver_status)
         self._start_chiron_log_watcher()
         self.after(500, self._check_forced_update_async)
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         self._update_result_count()
 
-    # ---------------- THEME ENGINE ----------------
+    # ---------------- THEME & PERSISTENCE ----------------
 
     def _toggle_theme(self) -> None:
         self.dark_mode = not self.dark_mode
-        self.settings["dark_mode"] = self.dark_mode
-        save_settings(self.settings)
+        self._persist_settings()
         self._apply_theme()
+
+    def _persist_settings(self) -> None:
+        self.settings["dark_mode"] = self.dark_mode
+        if hasattr(self, "proto_var"):
+            self.settings["protocol"] = PROTOCOL_BY_LABEL.get(self.proto_var.get(), "5")
+        if hasattr(self, "uid_var"):
+            self.settings["source_uid"] = self.uid_var.get().strip()
+        if hasattr(self, "transport_var"):
+            self.settings["transport"] = self.transport_var.get()
+        if hasattr(self, "host_var"):
+            self.settings["host"] = self.host_var.get().strip()
+        if hasattr(self, "port_var"):
+            self.settings["port"] = self.port_var.get().strip()
+        if hasattr(self, "com_var"):
+            self.settings["com_port"] = self.com_var.get().strip()
+        if hasattr(self, "baud_var"):
+            self.settings["baud"] = self.baud_var.get().strip()
+        if hasattr(self, "moxa_var"):
+            self.settings["moxa_mode"] = self.moxa_var.get()
+        if hasattr(self, "driver_var"):
+            self.settings["selected_driver"] = self.driver_var.get()
+        save_settings(self.settings)
 
     def _apply_theme(self) -> None:
         t = THEMES["dark" if self.dark_mode else "light"]
         if hasattr(self, "theme_btn"):
-            self.theme_btn.configure(text="Light Mode" if self.dark_mode else "Dark Mode")
+            self.theme_btn.configure(text="☀ Light Mode" if self.dark_mode else "☾ Dark Mode")
 
         style = ttk.Style(self)
         style.theme_use("clam")
 
-        # Root window & PanedWindow
         self.configure(bg=t["bg"])
         style.configure("TPanedwindow", background=t["bg"])
 
-        # ttk Frames & LabelFrames
         style.configure("TFrame", background=t["bg"])
+        style.configure("Header.TFrame", background=t["panel"])
+        style.configure("Header.TLabel", background=t["panel"], foreground=t["fg"])
+        style.configure("HeaderMuted.TLabel", background=t["panel"], foreground=t["muted"])
+
         style.configure("TLabelframe", background=t["bg"], bordercolor=t["border"], relief="groove")
         style.configure("TLabelframe.Label", background=t["bg"], foreground=t["fg"], font=("Segoe UI", 9, "bold"))
 
-        # ttk Labels & Checkbuttons
-        style.configure("TLabel", background=t["bg"], foreground=t["fg"])
-        style.configure("TCheckbutton", background=t["bg"], foreground=t["fg"])
+        style.configure("TLabel", background=t["bg"], foreground=t["fg"], font=("Segoe UI", 9))
+        style.configure("Muted.TLabel", background=t["bg"], foreground=t["muted"], font=("Segoe UI", 8))
+        style.configure("TCheckbutton", background=t["bg"], foreground=t["fg"], font=("Segoe UI", 9))
         style.map("TCheckbutton", background=[("active", t["bg"])])
 
-        # ttk Buttons
-        style.configure("TButton", background=t["panel"], foreground=t["fg"], bordercolor=t["border"], padding=(8, 4))
+        style.configure("TButton", background=t["panel"], foreground=t["fg"], bordercolor=t["border"], padding=(9, 4), font=("Segoe UI", 9))
         style.map("TButton", background=[("active", t["select_bg"])], foreground=[("active", t["select_fg"])])
 
-        # ttk Entry & Combobox
-        style.configure("TEntry", fieldbackground=t["input_bg"], foreground=t["input_fg"], bordercolor=t["border"], insertcolor=t["input_fg"])
-        style.configure("TCombobox", fieldbackground=t["input_bg"], background=t["panel"], foreground=t["input_fg"], arrowcolor=t["fg"], bordercolor=t["border"])
+        style.configure("Accent.TButton", background=t["accent"], foreground="#ffffff", bordercolor=t["accent"], padding=(10, 4), font=("Segoe UI", 9, "bold"))
+        style.map("Accent.TButton", background=[("active", t["accent_hover"])], foreground=[("active", "#ffffff")])
+
+        style.configure("TEntry", fieldbackground=t["input_bg"], foreground=t["input_fg"], bordercolor=t["border"], insertcolor=t["input_fg"], padding=(4, 3))
+        style.configure("TCombobox", fieldbackground=t["input_bg"], background=t["panel"], foreground=t["input_fg"], arrowcolor=t["fg"], bordercolor=t["border"], padding=(4, 3))
         style.map("TCombobox", fieldbackground=[("readonly", t["input_bg"])], foreground=[("readonly", t["input_fg"])])
 
-        # Classic tk widgets (Listbox, Results box, Live Wire Log)
         self.sample_listbox.configure(
             bg=t["input_bg"],
             fg=t["input_fg"],
             selectbackground=t["select_bg"],
             selectforeground=t["select_fg"],
             highlightbackground=t["border"],
+            highlightthickness=1,
         )
         self.results_text.configure(
             bg=t["input_bg"],
@@ -1033,12 +1711,14 @@ class LisSimulatorGUI(tk.Tk):
             selectbackground=t["select_bg"],
             selectforeground=t["select_fg"],
             highlightbackground=t["border"],
+            highlightthickness=1,
         )
         self.log_box.configure(
             bg=t["log_bg"],
             fg=t["log_fg"],
             insertbackground=t["log_fg"],
             highlightbackground=t["border"],
+            highlightthickness=1,
         )
         self.log_box.tag_config("error", foreground=t["err"])
         self.log_box.tag_config("success", foreground=t["ok"])
@@ -1067,97 +1747,268 @@ class LisSimulatorGUI(tk.Tk):
 
         threading.Thread(target=_worker, daemon=True).start()
 
+    # ---------------- UI CONSTRUCTION ----------------
+
     def _build_ui(self) -> None:
         style = ttk.Style(self)
         if "clam" in style.theme_names():
             style.theme_use("clam")
 
+        # TOP APPLICATION HEADER BAR
+        top_header = ttk.Frame(self, style="Header.TFrame", padding=(12, 8))
+        top_header.pack(fill=tk.X)
+
+        title_box = ttk.Frame(top_header, style="Header.TFrame")
+        title_box.pack(side=tk.LEFT)
+        ttk.Label(
+            title_box,
+            text="Chiron LIS & Analyzer Wire Simulator",
+            style="Header.TLabel",
+            font=("Segoe UI", 11, "bold"),
+        ).pack(side=tk.LEFT)
+        admin_badge = "  •  [ADMIN MODE]" if is_process_admin() else ""
+        ttk.Label(
+            title_box,
+            text=f"   v{APP_VERSION}  •  ASTM / HL7 / Sysmex CA-600 / Roche Cobas{admin_badge}",
+            style="HeaderMuted.TLabel",
+            font=("Segoe UI", 8),
+        ).pack(side=tk.LEFT, pady=(2, 0))
+
+        header_actions = ttk.Frame(top_header, style="Header.TFrame")
+        header_actions.pack(side=tk.RIGHT)
+
+        moxa_btn = ttk.Button(header_actions, text="🔌 Moxa Sim", command=self._launch_moxa_simulator)
+        moxa_btn.pack(side=tk.LEFT, padx=(0, 6))
+        attach_tooltip(moxa_btn, "Launch the companion Moxa NPort 5110/5150 Serial-to-Ethernet Hardware Simulator.")
+
+        manual_btn = ttk.Button(header_actions, text="📖 User Manual", command=lambda: UserManualDialog(self))
+        manual_btn.pack(side=tk.LEFT, padx=(0, 6))
+        attach_tooltip(
+            manual_btn,
+            "Open the built-in User Manual, wire protocol reference, Fault Injection guide, and troubleshooting tips.",
+        )
+
+        changelog_btn = ttk.Button(header_actions, text="Changelogs", command=lambda: ChangelogHistoryDialog(self))
+        changelog_btn.pack(side=tk.LEFT, padx=(0, 6))
+        attach_tooltip(changelog_btn, "View release notes and version history from GitHub.")
+
+        self.theme_btn = ttk.Button(header_actions, text="☾ Dark Mode", command=self._toggle_theme)
+        self.theme_btn.pack(side=tk.LEFT)
+        attach_tooltip(self.theme_btn, "Switch between Light Mode and Dark Mode.")
+
+        # MAIN HORIZONTAL SPLIT PANE
         main_pane = ttk.PanedWindow(self, orient=tk.HORIZONTAL)
-        main_pane.pack(fill=tk.BOTH, expand=True, padx=8, pady=8)
+        main_pane.pack(fill=tk.BOTH, expand=True, padx=10, pady=(8, 4))
 
         # ---------------- LEFT SIDEBAR: SAVED SAMPLES ----------------
-        left_frame = ttk.LabelFrame(main_pane, text="Saved Samples (saved_samples/)", padding=8)
+        left_frame = ttk.LabelFrame(main_pane, text="Saved Samples", padding=8)
         main_pane.add(left_frame, weight=0)
 
-        self.sample_listbox = tk.Listbox(left_frame, width=30, font=("Consolas", 9), activestyle="none")
+        search_row = ttk.Frame(left_frame)
+        search_row.pack(fill=tk.X, pady=(0, 6))
+        ttk.Label(search_row, text="Filter:", style="Muted.TLabel").pack(side=tk.LEFT, padx=(0, 4))
+        self.sample_search_var = tk.StringVar()
+        self.sample_search_var.trace_add("write", lambda *_a: self._filter_sample_list())
+        search_entry = ttk.Entry(search_row, textvariable=self.sample_search_var, width=22)
+        search_entry.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        attach_tooltip(search_entry, "Filter saved sample templates by Source UID or barcode.")
+
+        self.sample_listbox = tk.Listbox(left_frame, width=32, font=("Consolas", 9), activestyle="none")
         self.sample_listbox.pack(fill=tk.BOTH, expand=True)
         self.sample_listbox.bind("<<ListboxSelect>>", self._on_select_saved)
+        attach_tooltip(self.sample_listbox, "Click any saved sample to load its protocol, barcode, and test rows.")
 
         sb_btns = ttk.Frame(left_frame)
         sb_btns.pack(fill=tk.X, pady=(6, 0))
-        ttk.Button(sb_btns, text="Refresh", command=self._refresh_sample_list).pack(
-            side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 3)
-        )
-        ttk.Button(sb_btns, text="Delete", command=self._delete_selected_sample).pack(
-            side=tk.LEFT, fill=tk.X, expand=True, padx=(3, 0)
-        )
+        ref_btn = ttk.Button(sb_btns, text="Refresh", command=self._refresh_sample_list)
+        ref_btn.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 3))
+        attach_tooltip(ref_btn, "Reload saved JSON samples from the saved_samples/ folder.")
+
+        del_btn = ttk.Button(sb_btns, text="Delete", command=self._delete_selected_sample)
+        del_btn.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(3, 0))
+        attach_tooltip(del_btn, "Delete the currently selected sample file from saved_samples/.")
 
         # ---------------- RIGHT WORKSPACE ----------------
         right_frame = ttk.Frame(main_pane)
         main_pane.add(right_frame, weight=1)
 
-        # 1. Protocol & Sample Metadata (Responsive 3-row layout)
-        meta_frame = ttk.LabelFrame(right_frame, text="1. Analyzer & Default Barcode Configuration", padding=8)
-        meta_frame.pack(fill=tk.X, pady=(0, 6))
+        # 0. Chiron Driver Launcher & Process Manager
+        drv_frame = ttk.LabelFrame(right_frame, text="0. Chiron Instrument Driver Manager (C:\\chiron)", padding=8)
+        drv_frame.pack(fill=tk.X, pady=(0, 8))
+        drv_frame.columnconfigure(1, weight=1)
+
+        ttk.Label(drv_frame, text="Driver EXE:").grid(row=0, column=0, sticky="w", padx=(0, 6))
+        self.driver_var = tk.StringVar(value=self.settings.get("selected_driver", ""))
+        self.driver_combo = ttk.Combobox(
+            drv_frame, textvariable=self.driver_var, state="readonly", width=36
+        )
+        self.driver_combo.grid(row=0, column=1, sticky="ew", padx=(0, 8))
+        self.driver_combo.bind("<<ComboboxSelected>>", self._on_driver_selected)
+        attach_tooltip(
+            self.driver_combo,
+            "Auto-discovered Chiron driver executables in C:\\chiron. Selecting one updates the watched log folder, protocol, and available Fault Injections.",
+        )
+
+        self.driver_status_var = tk.StringVar(value="● Stopped")
+        self.driver_status_lbl = ttk.Label(
+            drv_frame, textvariable=self.driver_status_var, foreground="#dc2626", font=("Segoe UI", 9, "bold")
+        )
+        self.driver_status_lbl.grid(row=0, column=2, sticky="w", padx=(0, 10))
+
+        drv_btns = ttk.Frame(drv_frame)
+        drv_btns.grid(row=0, column=3, sticky="e")
+
+        btn_drv_start = ttk.Button(drv_btns, text="▶ Start (Admin)", command=self._on_start_driver)
+        btn_drv_start.pack(side=tk.LEFT, padx=(0, 4))
+        attach_tooltip(btn_drv_start, "Launch the selected Chiron driver as Administrator with its working folder set automatically.")
+
+        btn_drv_restart = ttk.Button(drv_btns, text="↻ Restart", command=self._on_restart_driver)
+        btn_drv_restart.pack(side=tk.LEFT, padx=(0, 4))
+        attach_tooltip(btn_drv_restart, "Stop the running driver and immediately relaunch it as Administrator (handy after swapping a DLL).")
+
+        btn_drv_stop = ttk.Button(drv_btns, text="■ Stop", command=self._on_stop_driver)
+        btn_drv_stop.pack(side=tk.LEFT, padx=(0, 4))
+        attach_tooltip(btn_drv_stop, "Force-stop the selected Chiron driver process.")
+
+        btn_drv_browse = ttk.Button(drv_btns, text="Browse...", command=self._on_browse_driver)
+        btn_drv_browse.pack(side=tk.LEFT, padx=(0, 4))
+        attach_tooltip(btn_drv_browse, "Select any Chiron driver .exe outside C:\\chiron.")
+
+        btn_drv_folder = ttk.Button(drv_btns, text="📂", width=3, command=self._on_open_driver_folder)
+        btn_drv_folder.pack(side=tk.LEFT)
+        attach_tooltip(btn_drv_folder, "Open the selected driver's folder in Windows Explorer.")
+
+        # 1. Protocol & Sample Metadata
+        meta_frame = ttk.LabelFrame(right_frame, text="1. Analyzer & Default Barcode Configuration", padding=10)
+        meta_frame.pack(fill=tk.X, pady=(0, 8))
         meta_frame.columnconfigure(1, weight=2)
         meta_frame.columnconfigure(3, weight=1)
 
-        ttk.Label(meta_frame, text="Protocol:").grid(row=0, column=0, sticky="w", padx=(0, 4))
-        self.proto_var = tk.StringVar(value=PROTOCOLS["4"])
+        saved_proto = self.settings.get("protocol", "5")
+        if saved_proto not in PROTOCOLS:
+            saved_proto = "5"
+
+        ttk.Label(meta_frame, text="Protocol:").grid(row=0, column=0, sticky="w", padx=(0, 6))
+        self.proto_var = tk.StringVar(value=PROTOCOLS[saved_proto])
         self.proto_combo = ttk.Combobox(
-            meta_frame, textvariable=self.proto_var, values=list(PROTOCOLS.values()), state="readonly", width=24
+            meta_frame, textvariable=self.proto_var, values=list(PROTOCOLS.values()), state="readonly", width=28
         )
-        self.proto_combo.grid(row=0, column=1, sticky="ew", padx=(0, 12))
+        self.proto_combo.grid(row=0, column=1, sticky="ew", padx=(0, 14))
         self.proto_combo.bind("<<ComboboxSelected>>", self._on_proto_changed)
-
-        ttk.Label(meta_frame, text="Source UID:").grid(row=0, column=2, sticky="w", padx=(0, 4))
-        self.uid_var = tk.StringVar(value="Cobas411")
-        ttk.Entry(meta_frame, textvariable=self.uid_var, width=14).grid(row=0, column=3, sticky="ew")
-
-        ttk.Label(meta_frame, text="Default Barcode:").grid(row=1, column=0, sticky="w", padx=(0, 4), pady=(6, 0))
-        self.sample_var = tk.StringVar(value="85308824-EDTA1")
-        ttk.Entry(meta_frame, textvariable=self.sample_var, width=20).grid(
-            row=1, column=1, sticky="ew", padx=(0, 12), pady=(6, 0)
+        attach_tooltip(
+            self.proto_combo,
+            "Select the analyzer wire protocol. Automatically switches the watched Chiron driver log folder, default port, and Fault Injection list.",
         )
 
-        ttk.Label(meta_frame, text="Non-numeric:").grid(row=1, column=2, sticky="w", padx=(0, 4), pady=(6, 0))
-        self.non_num_var = tk.StringVar(value="skip")
-        ttk.Combobox(
-            meta_frame, textvariable=self.non_num_var, values=["skip", "dashes", "keep"], state="readonly", width=8
-        ).grid(row=1, column=3, sticky="w", pady=(6, 0))
+        ttk.Label(meta_frame, text="Source UID:").grid(row=0, column=2, sticky="w", padx=(0, 6))
+        self.uid_var = tk.StringVar(value=self.settings.get("source_uid", "CA-600"))
+        uid_entry = ttk.Entry(meta_frame, textvariable=self.uid_var, width=16)
+        uid_entry.grid(row=0, column=3, sticky="ew")
+        attach_tooltip(
+            uid_entry,
+            "Instrument identifier placed in the ASTM H-record / HL7 MSH header (must match Chiron's Branch Instrument SourceUID when SourceUIDBinding is off).",
+        )
 
+        ttk.Label(meta_frame, text="Default Barcode:").grid(row=1, column=0, sticky="w", padx=(0, 6), pady=(7, 0))
+        self.sample_var = tk.StringVar(value="85308841-CIT1")
+        sample_entry = ttk.Entry(meta_frame, textvariable=self.sample_var, width=22)
+        sample_entry.grid(row=1, column=1, sticky="ew", padx=(0, 14), pady=(7, 0))
+        attach_tooltip(
+            sample_entry,
+            "Enter a full tube barcode (e.g. 85308841-CIT1) or a bare requisition # (e.g. 85308841) to query all 7 standard tube suffixes.",
+        )
+
+        ttk.Label(meta_frame, text="Non-numeric:").grid(row=1, column=2, sticky="w", padx=(0, 6), pady=(7, 0))
+        self.non_num_var = tk.StringVar(value="skip")
+        non_num_combo = ttk.Combobox(
+            meta_frame, textvariable=self.non_num_var, values=["skip", "dashes", "keep"], state="readonly", width=10
+        )
+        non_num_combo.grid(row=1, column=3, sticky="w", pady=(7, 0))
+        attach_tooltip(
+            non_num_combo,
+            "How non-numeric test values are handled when parsing the results box: skip row, replace with '-----', or keep raw text.",
+        )
+
+        # Row 2: Protocol-Aware Fault Injection Dropdown
+        ttk.Label(meta_frame, text="Fault Injection:").grid(row=2, column=0, sticky="w", padx=(0, 6), pady=(7, 0))
+        initial_faults = PROTOCOL_FAULTS.get(saved_proto, [])
+        self.fault_var = tk.StringVar(value=initial_faults[0] if initial_faults else "")
+        self.fault_combo = ttk.Combobox(
+            meta_frame,
+            textvariable=self.fault_var,
+            values=tuple(initial_faults),
+            state="readonly" if initial_faults else tk.DISABLED,
+            width=40,
+        )
+        self.fault_combo.grid(row=2, column=1, sticky="ew", padx=(0, 14), pady=(7, 0))
+        attach_tooltip(
+            self.fault_combo,
+            "Inject realistic analyzer-specific or RS-232/Moxa wire faults. Empty/disabled if the selected instrument has no fault profiles implemented.",
+        )
+
+        ttk.Label(meta_frame, text="Age (hrs ago):").grid(row=2, column=2, sticky="w", padx=(0, 6), pady=(7, 0))
+        self.age_hours_var = tk.StringVar(value="0")
+        age_entry = ttk.Entry(meta_frame, textvariable=self.age_hours_var, width=8)
+        age_entry.grid(row=2, column=3, sticky="w", pady=(7, 0))
+        attach_tooltip(age_entry, "Backdate the message timestamp by N hours (useful for testing specimen date-window matching).")
+
+        # Row 3: Clean option checkboxes
         opts_row = ttk.Frame(meta_frame)
-        opts_row.grid(row=2, column=0, columnspan=4, sticky="w", pady=(8, 0))
+        opts_row.grid(row=3, column=0, columnspan=4, sticky="w", pady=(9, 0))
 
         self.carets_var = tk.BooleanVar(value=True)
-        self.carets_chk = ttk.Checkbutton(opts_row, text="Prefix test codes with '^^^'", variable=self.carets_var)
+        self.carets_chk = ttk.Checkbutton(opts_row, text="Prefix '^^^'", variable=self.carets_var)
         self.carets_chk.pack(side=tk.LEFT, padx=(0, 14))
+        attach_tooltip(self.carets_chk, "Wrap test codes in ASTM Universal Test ID carets (^^^CODE^). Locked ON for Cobas and CA-600.")
 
         self.dedup_var = tk.BooleanVar(value=True)
-        ttk.Checkbutton(opts_row, text="Auto Dedup-Bypass", variable=self.dedup_var).pack(side=tk.LEFT, padx=(0, 14))
+        dedup_chk = ttk.Checkbutton(opts_row, text="Auto Dedup-Bypass", variable=self.dedup_var)
+        dedup_chk.pack(side=tk.LEFT, padx=(0, 14))
+        attach_tooltip(
+            dedup_chk,
+            "On repeat pushes of the same barcode, nudges the first numeric result by +0.001 so Chiron does not ignore duplicate results.",
+        )
 
         self.ask_tubes_var = tk.BooleanVar(value=True)
-        ttk.Checkbutton(opts_row, text="Assign Tubes pop-up before Push", variable=self.ask_tubes_var).pack(side=tk.LEFT)
+        tubes_chk = ttk.Checkbutton(opts_row, text="Assign Tubes pop-up", variable=self.ask_tubes_var)
+        tubes_chk.pack(side=tk.LEFT, padx=(0, 14))
+        attach_tooltip(tubes_chk, "Show the per-test Tube Assignment review modal before transmitting results.")
 
-        ttk.Label(opts_row, text="Age (hrs ago):").pack(side=tk.LEFT, padx=(10, 4))
-        self.age_hours_var = tk.StringVar(value="0")
-        ttk.Entry(opts_row, textvariable=self.age_hours_var, width=6).pack(side=tk.LEFT)
+        self.strict_ca600_var = tk.BooleanVar(value=True)
+        strict_chk = ttk.Checkbutton(opts_row, text="Strict CA-600 NAK", variable=self.strict_ca600_var)
+        strict_chk.pack(side=tk.LEFT, padx=(0, 14))
+        attach_tooltip(
+            strict_chk,
+            "Enforces exact Sysmex CA-600 receiver rules during QUERY ORDERS and replies with NAK (0x15) if Chiron sends invalid H/O fields or unmapped assays.",
+        )
 
-        self._on_proto_changed()
+        self.moxa_var = tk.BooleanVar(value=bool(self.settings.get("moxa_mode", False)))
+        moxa_chk = ttk.Checkbutton(
+            opts_row, text="Moxa 9600-Baud Bridge", variable=self.moxa_var, command=self._persist_settings
+        )
+        moxa_chk.pack(side=tk.LEFT)
+        attach_tooltip(
+            moxa_chk,
+            "Simulates a Moxa NPort RS-232-to-Ethernet converter by splitting outbound frames into 12–28 byte TCP chunks at 9600-baud pacing.",
+        )
 
         # 2. Results Input Area
         self.res_frame = ttk.LabelFrame(
             right_frame,
             text="2. Results (Smart Paste: Code | Value | Unit  OR  Lab Table)",
-            padding=8,
+            padding=10,
         )
-        self.res_frame.pack(fill=tk.BOTH, expand=True, pady=(0, 6))
+        self.res_frame.pack(fill=tk.BOTH, expand=True, pady=(0, 8))
 
-        self.results_text = scrolledtext.ScrolledText(self.res_frame, height=10, font=("Consolas", 10))
+        self.results_text = scrolledtext.ScrolledText(self.res_frame, height=5, font=("Consolas", 10))
         self.results_text.pack(fill=tk.BOTH, expand=True)
         self.results_text.insert(
             "1.0",
-            "RBC|12|10^12/L\nWBC|15.8|10^9/L\nHBA1C|23.1|%\nLDL|3.20|mmol/L\n",
+            "040|12.4|sec\n050|29.6|sec\n",
+        )
+        attach_tooltip(
+            self.results_text,
+            "Format: Code|Value|Unit|OptionalBarcode (e.g., 040|12.4|sec|85308841-CIT1). Also supports pasting tab-separated lab tables.",
         )
 
         def _on_results_modified(_event: tk.Event) -> None:
@@ -1169,97 +2020,331 @@ class LisSimulatorGUI(tk.Tk):
         self.results_text.edit_modified(False)
 
         res_toolbar = ttk.Frame(self.res_frame)
-        res_toolbar.pack(fill=tk.X, pady=(6, 0))
-        ttk.Button(res_toolbar, text="Format / Clean Table", command=self._clean_results_box).pack(
-            side=tk.LEFT, padx=(0, 6)
-        )
-        ttk.Button(res_toolbar, text="New Sample", command=self._new_sample).pack(side=tk.LEFT, padx=(0, 6))
-        ttk.Button(res_toolbar, text="Generate Results", command=self._generate_results).pack(side=tk.LEFT, padx=(0, 6))
-        ttk.Button(res_toolbar, text="Save Sample to Library", command=self._save_current_sample).pack(
-            side=tk.LEFT, padx=(0, 6)
-        )
-        ttk.Button(res_toolbar, text="Copy Hercules Frames", command=self._copy_hercules).pack(side=tk.LEFT)
+        res_toolbar.pack(fill=tk.X, pady=(8, 0))
 
-        # 3. Transport Settings & Push Controls (Responsive 2-row layout)
-        trans_frame = ttk.LabelFrame(right_frame, text="3. Transport & Transmit", padding=8)
-        trans_frame.pack(fill=tk.X, pady=(0, 6))
+        btn_clean = ttk.Button(res_toolbar, text="Format / Clean Table", command=self._clean_results_box)
+        btn_clean.pack(side=tk.LEFT, padx=(0, 6))
+        attach_tooltip(btn_clean, "Normalize pasted lab rows into clean Pipe-delimited Code|Value|Unit lines.")
+
+        btn_new = ttk.Button(res_toolbar, text="New Sample", command=self._new_sample)
+        btn_new.pack(side=tk.LEFT, padx=(0, 6))
+        attach_tooltip(btn_new, "Clear the barcode and results editor to start a fresh sample.")
+
+        btn_gen = ttk.Button(res_toolbar, text="Generate Results", command=self._generate_results)
+        btn_gen.pack(side=tk.LEFT, padx=(0, 6))
+        attach_tooltip(
+            btn_gen,
+            "Auto-fill realistic values (including ~25% random abnormals) for downloaded host orders or the selected protocol's default panel.",
+        )
+
+        btn_save = ttk.Button(res_toolbar, text="Save Sample", command=self._save_current_sample)
+        btn_save.pack(side=tk.LEFT, padx=(0, 6))
+        attach_tooltip(btn_save, "Save the current protocol, barcode, and test rows to saved_samples/ for quick reuse.")
+
+        btn_herc = ttk.Button(res_toolbar, text="Copy Hercules Frames", command=self._copy_hercules)
+        btn_herc.pack(side=tk.LEFT)
+        attach_tooltip(btn_herc, "Copy raw wire frames formatted with $02/$0D/$03 hex escapes for Hercules Terminal.")
+
+        # 3. Transport Settings & Transmit Controls
+        trans_frame = ttk.LabelFrame(right_frame, text="3. Transport & Transmit", padding=10)
+        trans_frame.pack(fill=tk.X, pady=(0, 8))
         trans_frame.columnconfigure(3, weight=1)
         trans_frame.columnconfigure(5, weight=1)
 
-        # Row 0: Mode + TCP Settings
-        self.transport_var = tk.StringVar(value="Serial COM")
-        ttk.Label(trans_frame, text="Mode:").grid(row=0, column=0, sticky="w", padx=(0, 4))
+        self.transport_var = tk.StringVar(value=self.settings.get("transport", "TCP Client"))
+        ttk.Label(trans_frame, text="Mode:").grid(row=0, column=0, sticky="w", padx=(0, 6))
         t_combo = ttk.Combobox(
             trans_frame,
             textvariable=self.transport_var,
             values=["TCP Client", "TCP Server", "Serial COM"],
             state="readonly",
-            width=12,
+            width=13,
         )
-        t_combo.grid(row=0, column=1, sticky="w", padx=(0, 12))
+        t_combo.grid(row=0, column=1, sticky="w", padx=(0, 14))
         t_combo.bind("<<ComboboxSelected>>", self._on_transport_changed)
-
-        ttk.Label(trans_frame, text="Host / IP:").grid(row=0, column=2, sticky="w", padx=(0, 4))
-        self.host_var = tk.StringVar(value="172.16.106.181")
-        self.host_entry = ttk.Entry(trans_frame, textvariable=self.host_var, width=16)
-        self.host_entry.grid(row=0, column=3, sticky="ew", padx=(0, 12))
-
-        ttk.Label(trans_frame, text="Port:").grid(row=0, column=4, sticky="w", padx=(0, 4))
-        self.port_var = tk.StringVar(value="7010")
-        self.port_entry = ttk.Entry(trans_frame, textvariable=self.port_var, width=8)
-        self.port_entry.grid(row=0, column=5, sticky="w")
-
-        # Row 1: Serial COM Settings + PUSH SAMPLE anchored right
-        ttk.Label(trans_frame, text="COM:").grid(row=1, column=0, sticky="w", padx=(0, 4), pady=(6, 0))
-        com_defaults = self._detect_com_ports()
-        self.com_var = tk.StringVar(value="COM11" if "COM11" in com_defaults else com_defaults[0])
-        self.com_combo = ttk.Combobox(trans_frame, textvariable=self.com_var, values=com_defaults, width=10)
-        self.com_combo.grid(row=1, column=1, sticky="w", padx=(0, 12), pady=(6, 0))
-
-        ttk.Label(trans_frame, text="Baud:").grid(row=1, column=2, sticky="w", padx=(0, 4), pady=(6, 0))
-        self.baud_var = tk.StringVar(value="19200")
-        self.baud_combo = ttk.Combobox(
-            trans_frame, textvariable=self.baud_var, values=["9600", "19200", "38400", "115200"], width=9
+        attach_tooltip(
+            t_combo,
+            "TCP Client: Simulator connects to Chiron (ServerMode=true). TCP Server: Chiron connects to Simulator (ServerMode=false). Serial COM: Direct RS-232.",
         )
-        self.baud_combo.grid(row=1, column=3, sticky="w", pady=(6, 0))
+
+        ttk.Label(trans_frame, text="Host / IP:").grid(row=0, column=2, sticky="w", padx=(0, 6))
+        self.host_var = tk.StringVar(value=self.settings.get("host", "172.16.106.181"))
+        self.host_entry = ttk.Entry(trans_frame, textvariable=self.host_var, width=18)
+        self.host_entry.grid(row=0, column=3, sticky="ew", padx=(0, 14))
+        attach_tooltip(self.host_entry, "IP address of the Chiron driver PC (TCP Client) or 0.0.0.0 to bind all interfaces (TCP Server).")
+
+        ttk.Label(trans_frame, text="Port:").grid(row=0, column=4, sticky="w", padx=(0, 6))
+        self.port_var = tk.StringVar(value=self.settings.get("port", "7060"))
+        self.port_entry = ttk.Entry(trans_frame, textvariable=self.port_var, width=9)
+        self.port_entry.grid(row=0, column=5, sticky="w")
+        attach_tooltip(self.port_entry, "TCP port number (e.g., 7060 for CA-600, 7080 for Cobas c 311, 50551 for Moxa Sim Bridge).")
+
+        ttk.Label(trans_frame, text="COM:").grid(row=1, column=0, sticky="w", padx=(0, 6), pady=(7, 0))
+        com_defaults = self._detect_com_ports()
+        saved_com = self.settings.get("com_port", "COM11" if "COM11" in com_defaults else com_defaults[0])
+        self.com_var = tk.StringVar(value=saved_com)
+        self.com_combo = ttk.Combobox(trans_frame, textvariable=self.com_var, values=com_defaults, width=11)
+        self.com_combo.grid(row=1, column=1, sticky="w", padx=(0, 14), pady=(7, 0))
+        attach_tooltip(self.com_combo, "Serial COM port when Mode is set to Serial COM.")
+
+        ttk.Label(trans_frame, text="Baud:").grid(row=1, column=2, sticky="w", padx=(0, 6), pady=(7, 0))
+        self.baud_var = tk.StringVar(value=self.settings.get("baud", "9600"))
+        self.baud_combo = ttk.Combobox(
+            trans_frame, textvariable=self.baud_var, values=["9600", "19200", "38400", "115200"], width=10
+        )
+        self.baud_combo.grid(row=1, column=3, sticky="w", pady=(7, 0))
+        attach_tooltip(self.baud_combo, "Serial baud rate (Sysmex CA-600 default is 9600).")
 
         self.conn_status_var = tk.StringVar(value="● Disconnected")
         self.conn_status_lbl = ttk.Label(
             trans_frame, textvariable=self.conn_status_var, foreground="#dc2626", font=("Segoe UI", 9, "bold")
         )
-        self.conn_status_lbl.grid(row=1, column=3, sticky="e", padx=(0, 8), pady=(6, 0))
+        self.conn_status_lbl.grid(row=1, column=3, sticky="e", padx=(0, 10), pady=(7, 0))
 
         btn_box = ttk.Frame(trans_frame)
-        btn_box.grid(row=1, column=4, columnspan=2, sticky="e", pady=(6, 0))
+        btn_box.grid(row=1, column=4, columnspan=2, sticky="e", pady=(7, 0))
 
         self.connect_btn = ttk.Button(btn_box, text="Connect", command=self._on_connect_toggle)
         self.connect_btn.pack(side=tk.LEFT, padx=(0, 6))
+        attach_tooltip(self.connect_btn, "Open or close the persistent TCP / Serial transport connection.")
 
         self.query_btn = ttk.Button(btn_box, text="QUERY ORDERS", command=self._on_query_clicked)
         self.query_btn.pack(side=tk.LEFT, padx=(0, 6))
+        attach_tooltip(
+            self.query_btn,
+            "Send an ASTM Host Inquiry (Q frame) for the Default Barcode and download pending orders from Chiron.",
+        )
 
-        self.push_btn = ttk.Button(btn_box, text="PUSH SAMPLE", command=self._on_push_clicked)
+        self.push_btn = ttk.Button(btn_box, text="PUSH SAMPLE", style="Accent.TButton", command=self._on_push_clicked)
         self.push_btn.pack(side=tk.LEFT)
+        attach_tooltip(self.push_btn, "Transmit the test results in Section 2 to the connected Chiron driver.")
 
+        self._on_proto_changed(init=True)
         self._on_transport_changed()
 
         # 4. Live Wire Monitor Log
-        log_frame = ttk.LabelFrame(right_frame, text="4. Live Wire Log", padding=6)
+        log_frame = ttk.LabelFrame(right_frame, text="4. Live Wire & Chiron Driver Log", padding=6)
         log_frame.pack(fill=tk.BOTH, expand=True)
 
-        self.log_box = scrolledtext.ScrolledText(
-            log_frame, height=10, font=("Consolas", 9), bg="#11161d", fg="#d8dee9", state=tk.DISABLED
-        )
-        self.log_box.pack(fill=tk.BOTH, expand=True)
-
         log_btns = ttk.Frame(log_frame)
-        log_btns.pack(fill=tk.X, pady=(4, 0))
-        ttk.Button(log_btns, text="Clear Log", command=self._clear_log).pack(side=tk.RIGHT)
-        ttk.Button(log_btns, text="Copy Log", command=self._copy_log).pack(side=tk.RIGHT, padx=(0, 6))
-        ttk.Button(log_btns, text="Changelogs", command=lambda: ChangelogHistoryDialog(self)).pack(side=tk.LEFT)
+        log_btns.pack(side=tk.BOTTOM, fill=tk.X, pady=(5, 0))
 
-        self.theme_btn = ttk.Button(log_btns, text="Dark Mode", command=self._toggle_theme)
-        self.theme_btn.pack(side=tk.RIGHT, padx=(0, 6))
+        self.watched_lbl_var = tk.StringVar(value=f"Driver Log: {self.watched_dir}")
+        ttk.Label(log_btns, textvariable=self.watched_lbl_var, style="Muted.TLabel").pack(side=tk.LEFT)
+
+        btn_clear = ttk.Button(log_btns, text="Clear Log", command=self._clear_log)
+        btn_clear.pack(side=tk.RIGHT)
+        attach_tooltip(btn_clear, "Clear the Live Wire Log window.")
+
+        btn_copy_log = ttk.Button(log_btns, text="Copy Log", command=self._copy_log)
+        btn_copy_log.pack(side=tk.RIGHT, padx=(0, 6))
+        attach_tooltip(btn_copy_log, "Copy the full Live Wire Log to the clipboard.")
+
+        btn_save_log = ttk.Button(log_btns, text="Save Log", command=self._save_log_to_txt)
+        btn_save_log.pack(side=tk.RIGHT, padx=(0, 6))
+        attach_tooltip(btn_save_log, "Export the Live Wire Log to a .txt file.")
+
+        self.log_box = scrolledtext.ScrolledText(
+            log_frame, height=6, font=("Consolas", 9), bg="#0f172a", fg="#e2e8f0", state=tk.DISABLED
+        )
+        self.log_box.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
+
+        # BOTTOM STATUS BAR
+        status_bar = ttk.Frame(self, padding=(12, 3, 12, 6))
+        status_bar.pack(fill=tk.X)
+        self.footer_var = tk.StringVar(
+            value="Ready  •  Click '🔌 Moxa Sim' to open the Moxa NPort 5110/5150 Serial<->Ethernet Bridge Simulator."
+        )
+        ttk.Label(status_bar, textvariable=self.footer_var, style="Muted.TLabel").pack(side=tk.LEFT)
+
+    # ---------------- LAUNCH COMPANION MOXA SIMULATOR ----------------
+
+    def _launch_moxa_simulator(self) -> None:
+        moxa_exe = BASE_DIR / "Moxa-NPort-Simulator.exe"
+        moxa_py = BASE_DIR / "Moxa-NPort-Simulator.py"
+        if moxa_exe.exists():
+            subprocess.Popen([str(moxa_exe)], cwd=str(BASE_DIR))
+            self.log(f"[✓] Launched {moxa_exe.name}")
+        elif moxa_py.exists():
+            subprocess.Popen([sys.executable, str(moxa_py)], cwd=str(BASE_DIR))
+            self.log(f"[✓] Launched {moxa_py.name}")
+        else:
+            messagebox.showinfo(
+                "Moxa Simulator Not Found",
+                f"Could not find Moxa-NPort-Simulator.exe or Moxa-NPort-Simulator.py in:\n{BASE_DIR}",
+            )
+
+    # ---------------- DRIVER LAUNCHER & PROCESS MANAGER ----------------
+
+    def _refresh_driver_list(self, select_path: Path | None = None) -> None:
+        self.driver_map = discover_chiron_drivers(CHIRON_ROOT_DIR)
+        if select_path and select_path.exists():
+            lbl = f"{select_path.stem}  ({select_path.parent.name})"
+            self.driver_map[lbl] = select_path
+
+        labels = list(self.driver_map.keys())
+        self.driver_combo.configure(values=labels)
+
+        if select_path:
+            lbl = f"{select_path.stem}  ({select_path.parent.name})"
+            if lbl in self.driver_map:
+                self.driver_var.set(lbl)
+        elif self.driver_var.get() not in self.driver_map and labels:
+            self.driver_var.set(labels[0])
+
+        self._on_driver_selected()
+
+    def _get_selected_driver_path(self) -> Path | None:
+        return self.driver_map.get(self.driver_var.get())
+
+    def _on_driver_selected(self, _event=None) -> None:
+        exe_path = self._get_selected_driver_path()
+        if exe_path:
+            self.watched_dir = str(exe_path.parent)
+            if hasattr(self, "watched_lbl_var"):
+                self.watched_lbl_var.set(f"Driver Log: {self.watched_dir}")
+
+            name_low = exe_path.stem.lower()
+            matched_proto = None
+            if "ca600" in name_low or "cs2500" in name_low or "sysmex" in name_low:
+                matched_proto = "5"
+            elif "cobas" in name_low or "c311" in name_low or "e411" in name_low:
+                matched_proto = "4"
+            elif "beckmanau" in name_low or "au480" in name_low or "au680" in name_low:
+                matched_proto = "3"
+            elif "hl7" in name_low:
+                matched_proto = "2"
+            elif "dxh" in name_low or "astm" in name_low:
+                matched_proto = "1"
+
+            if matched_proto:
+                if PROTOCOL_BY_LABEL.get(self.proto_var.get()) != matched_proto:
+                    self.proto_var.set(PROTOCOLS[matched_proto])
+                self._on_proto_changed()
+            elif hasattr(self, "fault_combo"):
+                self.fault_combo["values"] = ()
+                self.fault_var.set("")
+                self.fault_combo.configure(state=tk.DISABLED)
+
+        self._persist_settings()
+        self._update_driver_status_now()
+
+    def _update_driver_status_now(self) -> None:
+        exe_path = self._get_selected_driver_path()
+        if not exe_path:
+            self.driver_status_var.set("● Not Found")
+            self.driver_status_lbl.configure(foreground="#64748b")
+            return
+        running = is_exe_running(exe_path.name)
+        if running:
+            self.driver_status_var.set("● Running")
+            self.driver_status_lbl.configure(foreground="#16a34a")
+        else:
+            self.driver_status_var.set("● Stopped")
+            self.driver_status_lbl.configure(foreground="#dc2626")
+
+    def _poll_driver_status(self) -> None:
+        if self._closing:
+            return
+        exe_path = self._get_selected_driver_path()
+        if exe_path:
+            def _check(p=exe_path):
+                running = is_exe_running(p.name)
+                if not self._closing:
+                    self.after(
+                        0,
+                        lambda r=running: (
+                            self.driver_status_var.set("● Running" if r else "● Stopped"),
+                            self.driver_status_lbl.configure(foreground="#16a34a" if r else "#dc2626"),
+                        ),
+                    )
+            threading.Thread(target=_check, daemon=True).start()
+        self.after(2500, self._poll_driver_status)
+
+    def _on_start_driver(self) -> None:
+        exe_path = self._get_selected_driver_path()
+        if not exe_path or not exe_path.exists():
+            messagebox.showwarning("Driver Not Found", "Select a valid Chiron driver executable first.")
+            return
+        if is_exe_running(exe_path.name):
+            self.log(f"[*] {exe_path.name} is already running.")
+            self._update_driver_status_now()
+            return
+        self.watched_dir = str(exe_path.parent)
+        self.watched_lbl_var.set(f"Driver Log: {self.watched_dir}")
+        ok, detail = launch_exe_as_admin(exe_path)
+        if ok:
+            self.log(f"[✓] Launched {exe_path.name} ({detail}) [cwd: {exe_path.parent}]")
+            self.after(1000, self._update_driver_status_now)
+        else:
+            self.log(f"[!] Failed to launch {exe_path.name}: {detail}")
+
+    def _on_restart_driver(self) -> None:
+        exe_path = self._get_selected_driver_path()
+        if not exe_path or not exe_path.exists():
+            messagebox.showwarning("Driver Not Found", "Select a valid Chiron driver executable first.")
+            return
+
+        def _worker():
+            self._disconnect_transport(silent=True)
+            if is_exe_running(exe_path.name):
+                self.log(f"[*] Stopping {exe_path.name}...")
+                if not stop_exe_as_admin(exe_path.name):
+                    self.log(f"[!] Aborted restart: {exe_path.name} is still running (UAC cancelled or access denied).")
+                    if not self._closing:
+                        self.after(0, self._update_driver_status_now)
+                    return
+
+            self.watched_dir = str(exe_path.parent)
+            self.after(0, lambda: self.watched_lbl_var.set(f"Driver Log: {self.watched_dir}"))
+            ok, detail = launch_exe_as_admin(exe_path)
+            if ok:
+                self.log(f"[✓] Restarted {exe_path.name} ({detail}).")
+            else:
+                self.log(f"[!] Could not relaunch {exe_path.name}: {detail}")
+            time.sleep(0.8)
+            if not self._closing:
+                self.after(0, self._update_driver_status_now)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_stop_driver(self) -> None:
+        exe_path = self._get_selected_driver_path()
+        if not exe_path:
+            return
+        if not is_exe_running(exe_path.name):
+            self.log(f"[*] {exe_path.name} is not running.")
+            self._update_driver_status_now()
+            return
+
+        def _worker():
+            self._disconnect_transport(silent=True)
+            self.log(f"[*] Stopping {exe_path.name}...")
+            if stop_exe_as_admin(exe_path.name):
+                self.log(f"[✓] Stopped {exe_path.name}.")
+            else:
+                self.log(f"[!] Could not stop {exe_path.name} (UAC cancelled or access denied).")
+            if not self._closing:
+                self.after(0, self._update_driver_status_now)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_browse_driver(self) -> None:
+        chosen = filedialog.askopenfilename(
+            title="Select Chiron Instrument Driver Executable",
+            initialdir=str(CHIRON_ROOT_DIR) if CHIRON_ROOT_DIR.exists() else "C:\\",
+            filetypes=[("Executable Files", "*.exe"), ("All Files", "*.*")],
+        )
+        if not chosen:
+            return
+        p = Path(chosen)
+        self._refresh_driver_list(select_path=p)
+
+    def _on_open_driver_folder(self) -> None:
+        exe_path = self._get_selected_driver_path()
+        target = exe_path.parent if exe_path and exe_path.parent.exists() else CHIRON_ROOT_DIR
+        if target.exists():
+            os.startfile(str(target))
 
     # ---------------- UI EVENT HANDLERS ----------------
 
@@ -1270,21 +2355,52 @@ class LisSimulatorGUI(tk.Tk):
                 return ports
         return ["COM11", "COM10", "COM1", "COM3"]
 
-    def _on_proto_changed(self, _event=None) -> None:
+    def _on_proto_changed(self, _event=None, init: bool = False) -> None:
         proto = PROTOCOL_BY_LABEL[self.proto_var.get()]
+        default_dir = PROTOCOL_DRIVER_DIRS.get(proto, r"C:\chiron")
+        self.watched_dir = default_dir
+        if hasattr(self, "watched_lbl_var"):
+            self.watched_lbl_var.set(f"Driver Log: {self.watched_dir}")
+
+        if hasattr(self, "fault_combo"):
+            fault_list = PROTOCOL_FAULTS.get(proto, [])
+            if fault_list:
+                self.fault_combo["values"] = tuple(fault_list)
+                self.fault_combo.configure(state="readonly")
+                if self.fault_var.get() not in fault_list:
+                    self.fault_var.set(fault_list[0])
+            else:
+                self.fault_combo["values"] = ()
+                self.fault_var.set("")
+                self.fault_combo.configure(state=tk.DISABLED)
+
+        if hasattr(self, "driver_map") and self.driver_map:
+            for lbl, p in self.driver_map.items():
+                if str(p.parent).lower() == default_dir.lower():
+                    self.driver_var.set(lbl)
+                    self._update_driver_status_now()
+                    break
+
         if proto in ("4", "5"):
             self.carets_var.set(True)
             self.carets_chk.configure(state=tk.DISABLED)
-            if proto == "5":
-                self.uid_var.set("SiemansCS2500")
-                self.port_var.set("7060")
-                self.transport_var.set("TCP Client")
-                self._on_transport_changed()
+            if not init:
+                if proto == "5":
+                    self.uid_var.set("CA-600")
+                    if hasattr(self, "port_var"):
+                        self.port_var.set("7060")
+                elif proto == "4":
+                    self.uid_var.set("Cobas_c311")
+                    if hasattr(self, "port_var"):
+                        self.port_var.set("7080")
         elif proto == "1":
             self.carets_chk.configure(state=tk.NORMAL)
         else:
             self.carets_var.set(False)
             self.carets_chk.configure(state=tk.DISABLED)
+
+        if not init:
+            self._persist_settings()
 
     def _on_transport_changed(self, _event=None) -> None:
         if getattr(self, "is_connected", False):
@@ -1299,6 +2415,7 @@ class LisSimulatorGUI(tk.Tk):
             self.host_var.set("0.0.0.0")
         elif mode == "TCP Client" and self.host_var.get() == "0.0.0.0":
             self.host_var.set("172.16.106.181")
+        self._persist_settings()
 
     def _clean_results_box(self) -> None:
         raw = self.results_text.get("1.0", tk.END)
@@ -1331,21 +2448,30 @@ class LisSimulatorGUI(tk.Tk):
         )
 
     def _refresh_sample_list(self) -> None:
-        self.sample_listbox.delete(0, tk.END)
         self.saved_files = sorted(SAMPLES_DIR.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+        self._filter_sample_list()
+
+    def _filter_sample_list(self) -> None:
+        if not hasattr(self, "sample_listbox"):
+            return
+        query = self.sample_search_var.get().strip().lower() if hasattr(self, "sample_search_var") else ""
+        self.sample_listbox.delete(0, tk.END)
+        self.filtered_files = []
         for fpath in self.saved_files:
             try:
                 data = json.loads(fpath.read_text(encoding="utf-8"))
                 label = f"{data.get('source_uid', '?')} | {data.get('sample_id', '?')} ({len(data.get('results', []))})"
             except Exception:
                 label = fpath.name
-            self.sample_listbox.insert(tk.END, label)
+            if not query or query in label.lower() or query in fpath.name.lower():
+                self.filtered_files.append(fpath)
+                self.sample_listbox.insert(tk.END, label)
 
     def _on_select_saved(self, _event=None) -> None:
         sel = self.sample_listbox.curselection()
         if not sel:
             return
-        fpath = self.saved_files[sel[0]]
+        fpath = self.filtered_files[sel[0]]
         try:
             data = json.loads(fpath.read_text(encoding="utf-8"))
         except Exception as exc:
@@ -1358,7 +2484,7 @@ class LisSimulatorGUI(tk.Tk):
         self.uid_var.set(data.get("source_uid", "INSTRUMENT"))
         self.sample_var.set(data.get("sample_id", ""))
         self.carets_var.set(bool(data.get("use_carets", False)))
-        self._on_proto_changed()
+        self._on_proto_changed(init=True)
 
         lines = [
             f"{r['code']}|{r['value']}|{r.get('unit', '')}|{r['barcode']}"
@@ -1375,7 +2501,7 @@ class LisSimulatorGUI(tk.Tk):
         sel = self.sample_listbox.curselection()
         if not sel:
             return
-        fpath = self.saved_files[sel[0]]
+        fpath = self.filtered_files[sel[0]]
         if messagebox.askyesno("Delete Sample", f"Delete {fpath.name}?"):
             fpath.unlink(missing_ok=True)
             self._refresh_sample_list()
@@ -1424,7 +2550,6 @@ class LisSimulatorGUI(tk.Tk):
         proto_id = PROTOCOL_BY_LABEL.get(proto_label, "1")
         panel = SAMPLE_PANELS.get(proto_id, SAMPLE_PANELS["1"])
 
-        # Build lookup across all panels so any downloaded test code gets realistic ranges
         range_lookup: dict[str, tuple[float, float, int, str]] = {}
         for p_items in SAMPLE_PANELS.values():
             for c, lo, hi, dec, u in p_items:
@@ -1433,7 +2558,6 @@ class LisSimulatorGUI(tk.Tk):
         existing_raw = self.results_text.get("1.0", tk.END).strip()
         existing_rows = [ln.strip() for ln in existing_raw.splitlines() if ln.strip()]
 
-        # Check if the box currently holds host-ordered tests (e.g. "PT||sec|85308824-CIT1")
         has_blank_orders = any(
             len(ln.split("|")) >= 2 and ln.split("|")[1].strip() == ""
             for ln in existing_rows
@@ -1449,13 +2573,17 @@ class LisSimulatorGUI(tk.Tk):
                 unit = parts[2] if len(parts) > 2 else ""
                 barcode_ov = parts[3] if len(parts) > 3 else ""
 
-                lo, hi, dec, default_u = range_lookup.get(code.upper(), (1.0, 20.0, 1, unit or "U/L"))
+                lo, hi, dec, default_u = range_lookup.get(code.upper(), (1.0, 20.0, 1, unit or "sec"))
                 if not unit:
                     unit = default_u
 
                 if random.random() < 0.25:
                     abnormal_count += 1
-                    val = max(0.1, lo * random.uniform(0.45, 0.85)) if random.choice(["low", "high"]) == "low" else hi * random.uniform(1.15, 1.85)
+                    val = (
+                        max(0.1, lo * random.uniform(0.45, 0.85))
+                        if random.choice(["low", "high"]) == "low"
+                        else hi * random.uniform(1.15, 1.85)
+                    )
                 else:
                     val = random.uniform(lo, hi)
 
@@ -1472,7 +2600,6 @@ class LisSimulatorGUI(tk.Tk):
             self._update_result_count()
             return
 
-        # Fallback: generate a fresh sample panel when no blank host orders are present
         for code, low, high, decimals, unit in panel:
             if random.random() < 0.25:
                 abnormal_count += 1
@@ -1495,16 +2622,17 @@ class LisSimulatorGUI(tk.Tk):
         proto = PROTOCOL_BY_LABEL[self.proto_var.get()]
         uid = self.uid_var.get().strip() or "INSTRUMENT"
         sample_id = self.sample_var.get().strip()
+        fault = self.fault_var.get().strip() or "None (Normal Clean Wire)"
         results = parse_results_block(self.results_text.get("1.0", tk.END), self.non_num_var.get())
         if not results:
             messagebox.showwarning("No Results", "Enter at least one result first.")
             return
 
-        batches = build_payload(proto, uid, sample_id, results, self.carets_var.get())
+        batches = build_payload(proto, uid, sample_id, results, self.carets_var.get(), fault=fault)
         lines: list[str] = []
         for barcode, batch_payload in batches:
-            lines.append(f"// --- TUBE: {barcode} ---")
-            if proto in ("1", "4"):
+            lines.append(f"// --- TUBE: {barcode} (Fault: {fault}) ---")
+            if proto in ("1", "4", "5"):
                 for f in batch_payload:
                     txt = f[1:-4].decode("ascii")
                     cs = f[-4:-2].decode("ascii")
@@ -1523,6 +2651,8 @@ class LisSimulatorGUI(tk.Tk):
     # ---------------- TRANSMISSION WORKER ----------------
 
     def _set_conn_state(self, connected: bool, label: str | None = None) -> None:
+        if self._closing:
+            return
         self.is_connected = connected
         if connected:
             self.conn_status_var.set(label or "● Connected")
@@ -1538,9 +2668,14 @@ class LisSimulatorGUI(tk.Tk):
             self._disconnect_transport()
             return
 
+        self._persist_settings()
         mode = self.transport_var.get()
         host = self.host_var.get().strip()
-        port = int(self.port_var.get().strip() or "7010")
+        try:
+            port = int(self.port_var.get().strip() or "7060")
+        except ValueError:
+            messagebox.showerror("Invalid Port", "Port must be a valid integer.")
+            return
         com_port = self.com_var.get().strip()
         baud = int(self.baud_var.get().strip() or "9600")
 
@@ -1555,48 +2690,49 @@ class LisSimulatorGUI(tk.Tk):
         ).start()
 
     def _connect_worker(self, mode: str, host: str, port: int, com_port: str, baud: int) -> None:
-        try:
-            if mode == "TCP Client":
-                if self.tcp_session:
-                    self.tcp_session.close()
-                sess = TcpClientSession(host, port)
-                sess.open(self.log)
-                self.tcp_session = sess
-                self.tcp_session_key = (host, port)
-                self.log(f"[✓] Connected (TCP Client) -> {host}:{port}")
-                self.after(0, lambda: self._set_conn_state(True, f"● Connected ({host}:{port})"))
+        with self.io_lock:
+            try:
+                if mode == "TCP Client":
+                    if self.tcp_session:
+                        self.tcp_session.close()
+                    sess = TcpClientSession(host, port)
+                    sess.open(self.log)
+                    self.tcp_session = sess
+                    self.tcp_session_key = (host, port)
+                    self.log(f"[✓] Connected (TCP Client) -> {host}:{port}")
+                    self.after(0, lambda: self._set_conn_state(True, f"● Connected ({host}:{port})"))
 
-            elif mode == "TCP Server":
-                srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-                srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-                srv.bind((host, port))
-                srv.listen(1)
-                srv.settimeout(30.0)
-                self.tcp_server_sock = srv
-                self.log(f"[*] TCP Server listening on {host}:{port} (waiting up to 30s for Chiron)...")
-                conn, addr = srv.accept()
-                conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-                conn.settimeout(15.0)
-                self.tcp_server_conn = conn
-                self.log(f"[✓] Driver connected from {addr[0]}:{addr[1]}")
-                self.after(0, lambda: self._set_conn_state(True, f"● Client {addr[0]}:{addr[1]}"))
+                elif mode == "TCP Server":
+                    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                    srv.bind((host, port))
+                    srv.listen(1)
+                    srv.settimeout(30.0)
+                    self.tcp_server_sock = srv
+                    self.log(f"[*] TCP Server listening on {host}:{port} (waiting up to 30s for Chiron)...")
+                    conn, addr = srv.accept()
+                    conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                    conn.settimeout(15.0)
+                    self.tcp_server_conn = conn
+                    self.log(f"[✓] Driver connected from {addr[0]}:{addr[1]}")
+                    self.after(0, lambda: self._set_conn_state(True, f"● Client {addr[0]}:{addr[1]}"))
 
-            elif mode == "Serial COM":
-                if serial is None:
-                    raise RuntimeError("pyserial not installed. Run: python -m pip install pyserial")
-                self.log(f"[*] Opening {com_port} @ {baud} baud...")
-                ser = serial.Serial(com_port, baudrate=baud, timeout=2.0, dsrdtr=False, rtscts=False)
-                time.sleep(0.25)
-                ser.reset_input_buffer()
-                ser.reset_output_buffer()
-                self.serial_session = ser
-                self.log(f"[✓] Connected (Serial) -> {com_port} @ {baud}")
-                self.after(0, lambda: self._set_conn_state(True, f"● Connected ({com_port})"))
+                elif mode == "Serial COM":
+                    if serial is None:
+                        raise RuntimeError("pyserial not installed. Run: python -m pip install pyserial")
+                    self.log(f"[*] Opening {com_port} @ {baud} baud...")
+                    ser = serial.Serial(com_port, baudrate=baud, timeout=2.0, dsrdtr=False, rtscts=False)
+                    time.sleep(0.25)
+                    ser.reset_input_buffer()
+                    ser.reset_output_buffer()
+                    self.serial_session = ser
+                    self.log(f"[✓] Connected (Serial) -> {com_port} @ {baud}")
+                    self.after(0, lambda: self._set_conn_state(True, f"● Connected ({com_port})"))
 
-        except Exception as exc:
-            self.log(f"[!] Connect failed: {exc}")
-            self._disconnect_transport(silent=True)
-            self.after(0, lambda: self._set_conn_state(False))
+            except Exception as exc:
+                self.log(f"[!] Connect failed: {exc}")
+                self._disconnect_transport(silent=True)
+                self.after(0, lambda: self._set_conn_state(False))
 
     def _disconnect_transport(self, silent: bool = False) -> None:
         if self.tcp_session:
@@ -1631,13 +2767,24 @@ class LisSimulatorGUI(tk.Tk):
         self.after(0, lambda: self._set_conn_state(False))
 
     def _on_query_clicked(self) -> None:
-        uid = self.uid_var.get().strip() or "SiemansCS2500"
-        raw_input = self.sample_var.get().strip()
-        if not raw_input:
-            messagebox.showwarning("Missing Barcode", "Enter a Default Barcode or Requisition # (e.g. 85308833 or 85308833-EDTA1).")
+        proto = PROTOCOL_BY_LABEL[self.proto_var.get()]
+        if proto not in ("1", "4", "5"):
+            messagebox.showwarning(
+                "Unsupported Protocol",
+                "ASTM Host Query (Q record) is only supported for ASTM protocols (1, 4, 5).",
+            )
             return
 
-        # Expand bare requisition numbers (e.g. "85308833") across all common tube suffixes
+        uid = self.uid_var.get().strip() or ("CA-600" if proto == "5" else "INSTRUMENT")
+        raw_input = self.sample_var.get().strip()
+        if not raw_input:
+            messagebox.showwarning(
+                "Missing Barcode",
+                "Enter a Default Barcode or Requisition # (e.g. 85308833 or 85308833-CIT1).",
+            )
+            return
+
+        self._persist_settings()
         raw_tokens = [b.strip() for b in re.split(r"[,;\s]+", raw_input) if b.strip()]
         barcodes: list[str] = []
         for tok in raw_tokens:
@@ -1650,152 +2797,243 @@ class LisSimulatorGUI(tk.Tk):
 
         mode = self.transport_var.get()
         host = self.host_var.get().strip()
-        port = int(self.port_var.get().strip() or "7060")
+        try:
+            port = int(self.port_var.get().strip() or "7060")
+        except ValueError:
+            messagebox.showerror("Invalid Port", "Port must be a valid integer.")
+            return
+
+        strict_ca600 = self.strict_ca600_var.get() and proto == "5"
+        moxa_mode = self.moxa_var.get()
+        fault = self.fault_var.get().strip() or "None (Normal Clean Wire)"
 
         self.query_btn.configure(state=tk.DISABLED)
         threading.Thread(
             target=self._query_worker,
-            args=(mode, host, port, uid, barcodes),
+            args=(mode, host, port, proto, uid, barcodes, strict_ca600, moxa_mode, fault),
             daemon=True,
         ).start()
 
     def _query_worker(
-        self, mode: str, host: str, port: int, uid: str, barcodes: list[str]
+        self,
+        mode: str,
+        host: str,
+        port: int,
+        proto: str,
+        uid: str,
+        barcodes: list[str],
+        strict_ca600: bool = True,
+        moxa_mode: bool = False,
+        fault: str = "None (Normal Clean Wire)",
     ) -> None:
-        try:
-            if mode != "TCP Client":
-                self.log("[!] Set Mode to 'TCP Client' for Siemens CA-600 driver (ServerMode=true on port 7060).")
-                return
+        with self.io_lock:
+            try:
+                if mode != "TCP Client":
+                    self.log("[!] Set Mode to 'TCP Client' when connecting to Chiron or Moxa Bridge Port.")
+                    return
 
-            if self.tcp_session_key != (host, port) or self.tcp_session is None or self.tcp_session.sock is None:
-                if self.tcp_session:
+                if fault != "None (Normal Clean Wire)":
+                    self.log(f"[WARN] Active Fault Injection: {fault}")
+
+                if self.tcp_session_key != (host, port) and self.tcp_session is not None:
                     self.tcp_session.close()
-                self.tcp_session = TcpClientSession(host, port)
-                self.tcp_session_key = (host, port)
-                self.tcp_session.open(self.log)
-                self.after(0, lambda: self._set_conn_state(True, f"● Connected ({host}:{port})"))
+                    self.tcp_session = None
 
-            send_fn = self.tcp_session.send
-            recv_fn = self.tcp_session.recv
+                all_downloaded: list[tuple[str, str]] = []
 
-            all_downloaded: list[tuple[str, str]] = []
+                for idx_bc, bc in enumerate(barcodes, start=1):
+                    if self._closing:
+                        return
+                    frames = build_query_frames(proto, uid, bc, fault=fault)
+                    self.log(f"=== [{idx_bc}/{len(barcodes)}] Querying Chiron ({PROTOCOLS[proto]}) for {bc} ===")
 
-            for idx_bc, bc in enumerate(barcodes, start=1):
-                frames = build_single_ca600_query_frames(uid, bc)
-                self.log(f"=== [{idx_bc}/{len(barcodes)}] Querying Chiron for {bc} ===")
+                    enq_ok = False
+                    for attempt in range(1, 6):
+                        if self._closing:
+                            return
+                        if self.tcp_session is None or self.tcp_session.sock is None:
+                            self.tcp_session = TcpClientSession(host, port)
+                            self.tcp_session_key = (host, port)
+                            self.tcp_session.open(self.log)
+                            self.after(0, lambda: self._set_conn_state(True, f"● Connected ({host}:{port})"))
 
-                send_fn(ENQ)
-                if recv_fn(1) != ACK:
-                    self.log(f"[!] No ACK to ENQ for {bc}. Reconnecting...")
-                    self.tcp_session.reconnect(self.log)
-                    send_fn(ENQ)
-                    if recv_fn(1) != ACK:
-                        self.log(f"[!] Still no ACK for {bc}, skipping.")
+                        if self.tcp_session.sock:
+                            self.tcp_session.sock.settimeout(2.0)
+
+                        try:
+                            send_with_optional_moxa(self.tcp_session.send, ENQ, moxa_mode)
+                            resp = self.tcp_session.recv(1)
+                        except OSError:
+                            if self.tcp_session:
+                                self.tcp_session.close()
+                            resp = b""
+
+                        if resp == ACK:
+                            enq_ok = True
+                            if self.tcp_session and self.tcp_session.sock:
+                                self.tcp_session.sock.settimeout(15.0)
+                            break
+
+                        self.log(f"[*] No ACK to ENQ for {bc} [Attempt {attempt}/5], retrying...")
+                        time.sleep(0.8)
+
+                    if not enq_ok or self.tcp_session is None:
+                        self.log(f"[!] Handshake failed for {bc} after 5 attempts, skipping.")
                         continue
 
-                for f_idx, frame in enumerate(frames, start=1):
-                    preview = frame[1:-4].decode("ascii", errors="replace").replace("\r", " ")
-                    self.log(f"[TX] Frame {f_idx}/{len(frames)}: {preview}")
-                    send_fn(frame)
-                    if recv_fn(1) != ACK:
-                        self.log(f"[!] Driver did not ACK frame {f_idx} for {bc}.")
-                        break
-                send_fn(EOT)
+                    send_fn = lambda d: send_with_optional_moxa(self.tcp_session.send, d, moxa_mode)
+                    recv_fn = self.tcp_session.recv
 
-                # Wait up to 12s for Chiron's cloud API lookup + outbound ENQ
-                incoming_records: list[str] = []
-                deadline = time.time() + (12.0 if len(barcodes) == 1 else 8.0)
-                got_enq = False
-                while time.time() < deadline:
-                    b = recv_fn(1)
-                    if b == ENQ:
-                        got_enq = True
-                        self.log(f"[RX] 0x05 (ENQ) from Chiron for {bc} -> Sending ACK")
-                        send_fn(ACK)
-                        break
+                    for f_idx, frame in enumerate(frames, start=1):
+                        if fault == "Wire: 16s Inter-Frame Timeout Stall" and f_idx == 2:
+                            self.log("[WARN] [FAULT] Stalling 16.0s before Frame 2 to trigger driver timeout...")
+                            time.sleep(16.0)
 
-                if not got_enq:
-                    self.log(f"[*] No orders returned for {bc}.")
-                    continue
+                        preview = frame[1:-4].decode("ascii", errors="replace").replace("\r", " ")
+                        self.log(f"[TX] Frame {f_idx}/{len(frames)}: {preview}")
+                        send_fn(frame)
 
-                buf = b""
-                dl_deadline = time.time() + 8.0
-                while time.time() < dl_deadline:
-                    chunk = recv_fn(1024)
-                    if not chunk:
-                        continue
-                    buf += chunk
-                    while b"\r\n" in buf:
-                        line, buf = buf.split(b"\r\n", 1)
-                        if line.startswith(b"\x02") and len(line) > 5:
-                            payload_txt = line[2:-3].decode("ascii", errors="replace")
-                            for sub_rec in payload_txt.split("\r"):
-                                sub_rec = sub_rec.strip()
-                                if sub_rec:
-                                    incoming_records.append(sub_rec)
-                                    self.log(f"[RX] Record: {sub_rec}")
+                        if fault == "Wire: Mid-Transmission Socket Drop (Before EOT)" and f_idx == 2:
+                            self.log("[WARN] [FAULT] Dropping TCP socket mid-transmission before EOT!")
+                            self._disconnect_transport(silent=True)
+                            return
+
+                        r_byte = recv_fn(1)
+                        if r_byte == NAK:
+                            self.log(f"[!] Driver replied 0x15 (NAK) to Frame {f_idx}!")
+                            send_fn(EOT)
+                            break
+                        if r_byte != ACK:
+                            self.log(f"[!] Driver did not ACK frame {f_idx} for {bc} (got {r_byte!r}).")
+                            break
+                    send_fn(EOT)
+
+                    incoming_records: list[str] = []
+                    deadline = time.time() + (10.0 if len(barcodes) == 1 else 6.0)
+                    got_enq = False
+                    while time.time() < deadline and not self._closing:
+                        b = recv_fn(1)
+                        if b == ENQ:
+                            if fault == "Wire: ENQ Line Collision (Send 0x05 on Host ENQ)":
+                                self.log("[WARN] [FAULT] ENQ Line Collision! Sending 0x05 instead of 0x06 ACK...")
+                                send_fn(ENQ)
+                                time.sleep(0.3)
+                                continue
+                            got_enq = True
+                            self.log(f"[RX] 0x05 (ENQ) from Chiron for {bc} -> Sending ACK")
                             send_fn(ACK)
-                    if EOT in buf:
-                        self.log(f"[RX] 0x04 (EOT) - Host Order Download Complete for {bc}!")
-                        break
+                            break
 
-                current_o_barcode = bc
-                for rec in incoming_records:
-                    if rec.startswith("O|"):
-                        fields = rec.split("|")
-                        if len(fields) > 2 and fields[2].strip():
-                            id_parts = [p.strip() for p in fields[2].split("^")]
-                            if len(id_parts) >= 3 and id_parts[2]:
-                                current_o_barcode = id_parts[2]
-                            elif id_parts[0]:
-                                current_o_barcode = id_parts[0]
-                        if len(fields) > 4 and fields[4].strip():
-                            for item in fields[4].split("\\"):
-                                clean_item = item.lstrip("^").strip()
-                                code = clean_item.split("^")[0].strip()
-                                if code:
-                                    all_downloaded.append((code, current_o_barcode))
+                    if not got_enq:
+                        self.log(f"[*] No response for {bc} (unidirectional driver or no outbound query reply).")
+                        continue
 
-                # Give Chiron ~0.5s to resume its listener before querying the next tube
-                if idx_bc < len(barcodes):
-                    time.sleep(0.5)
+                    buf = b""
+                    expected_fn = 1
+                    dl_deadline = time.time() + 8.0
+                    while time.time() < dl_deadline and not self._closing:
+                        chunk = recv_fn(1024)
+                        if not chunk:
+                            continue
+                        buf += chunk
+                        while b"\r\n" in buf:
+                            line, buf = buf.split(b"\r\n", 1)
+                            raw_frame = line + b"\r\n"
+                            if line.startswith(b"\x02") and len(line) > 5:
+                                if strict_ca600:
+                                    ok, reason = validate_ca600_frame(raw_frame, expected_fn)
+                                    if not ok:
+                                        self.log(f"[!] [CA-600 REJECT -> NAK 0x15] {reason}")
+                                        send_fn(NAK)
+                                        continue
 
-            if all_downloaded:
-                summary = ", ".join(f"{c} ({b})" for c, b in all_downloaded)
-                self.log(f"[✓] Total downloaded: {len(all_downloaded)} test(s) -> {summary}")
+                                payload_txt = line[2:-3].decode("ascii", errors="replace")
+                                if fault == "CA-600: Reject Host Order (NAK 0x15 on O frame)" and "O|" in payload_txt:
+                                    self.log("[WARN] [FAULT] Simulating full CA-600 worklist buffer -> Sending NAK 0x15 on O frame!")
+                                    send_fn(NAK)
+                                    continue
 
-                unit_lookup: dict[str, str] = {}
-                for panel_items in SAMPLE_PANELS.values():
-                    for c, _lo, _hi, _dec, u in panel_items:
-                        unit_lookup[c.upper()] = u
+                                expected_fn = (expected_fn + 1) % 8
+                                for sub_rec in payload_txt.split("\r"):
+                                    sub_rec = sub_rec.strip()
+                                    if sub_rec:
+                                        incoming_records.append(sub_rec)
+                                        self.log(f"[RX] Record: {sub_rec}")
+                                send_fn(ACK)
+                        if EOT in buf:
+                            self.log(f"[RX] 0x04 (EOT) - Host Order Download Complete for {bc}!")
+                            break
 
-                rows = []
-                for code, b in all_downloaded:
-                    unit = unit_lookup.get(code.upper(), "sec" if code.upper() in ("PT", "APTT", "TT") else "")
-                    rows.append(f"{code}||{unit}|{b}")
+                    current_o_barcode = bc
+                    for rec in incoming_records:
+                        if rec.startswith("O|"):
+                            fields = rec.split("|")
+                            spec_raw = (
+                                fields[3].strip()
+                                if len(fields) > 3 and fields[3].strip()
+                                else (fields[2].strip() if len(fields) > 2 else "")
+                            )
+                            if spec_raw:
+                                id_parts = [p.strip() for p in spec_raw.split("^")]
+                                if len(id_parts) >= 3 and id_parts[2]:
+                                    current_o_barcode = id_parts[2]
+                                elif id_parts[0]:
+                                    current_o_barcode = id_parts[0]
+                            if len(fields) > 4 and fields[4].strip():
+                                for item in fields[4].split("\\"):
+                                    clean_item = item.lstrip("^").strip()
+                                    code = clean_item.split("^")[0].strip()
+                                    if code:
+                                        all_downloaded.append((code, current_o_barcode))
 
-                self.after(0, lambda r="\n".join(rows) + "\n": (
-                    self.results_text.delete("1.0", tk.END),
-                    self.results_text.insert("1.0", r),
-                    self._update_result_count(),
-                    self.log("[*] Results box populated! Enter values or click 'Generate Results', then 'PUSH SAMPLE'."),
-                ))
-            else:
-                self.log("[WARN] Chiron returned no pending orders for any queried tube.")
+                    if idx_bc < len(barcodes):
+                        time.sleep(0.5)
 
-        except Exception as exc:
-            self.log(f"[!] Bidirectional Query Error: {exc}")
-        finally:
-            self.after(0, lambda: self.query_btn.configure(state=tk.NORMAL))
+                if all_downloaded:
+                    summary = ", ".join(f"{c} ({b})" for c, b in all_downloaded)
+                    self.log(f"[✓] Total downloaded: {len(all_downloaded)} test(s) -> {summary}")
+
+                    unit_lookup: dict[str, str] = {}
+                    for panel_items in SAMPLE_PANELS.values():
+                        for c, _lo, _hi, _dec, u in panel_items:
+                            unit_lookup[c.upper()] = u
+
+                    rows = []
+                    for code, b in all_downloaded:
+                        unit = unit_lookup.get(
+                            code.upper(), "sec" if code.upper() in ("040", "050", "PT", "APTT", "TT") else ""
+                        )
+                        rows.append(f"{code}||{unit}|{b}")
+
+                    self.after(
+                        0,
+                        lambda r="\n".join(rows) + "\n": (
+                            self.results_text.delete("1.0", tk.END),
+                            self.results_text.insert("1.0", r),
+                            self._update_result_count(),
+                            self.log("[*] Results box populated! Enter values or click 'Generate Results', then 'PUSH SAMPLE'."),
+                        ),
+                    )
+                else:
+                    self.log("[WARN] Chiron returned no pending orders for any queried tube.")
+
+            except Exception as exc:
+                self.log(f"[!] Bidirectional Query Error: {exc}")
+            finally:
+                if not self._closing:
+                    self.after(0, lambda: self.query_btn.configure(state=tk.NORMAL))
 
     def _on_push_clicked(self) -> None:
         proto = PROTOCOL_BY_LABEL[self.proto_var.get()]
         uid = self.uid_var.get().strip() or "INSTRUMENT"
         sample_id = self.sample_var.get().strip()
+        fault = self.fault_var.get().strip() or "None (Normal Clean Wire)"
         raw_results = parse_results_block(self.results_text.get("1.0", tk.END), self.non_num_var.get())
         if not raw_results:
             messagebox.showwarning("No Results", "Enter at least one valid test result before pushing.")
             return
+
+        self._persist_settings()
 
         if self.ask_tubes_var.get():
             dlg = TubeAssignmentDialog(self, sample_id, raw_results, self.tube_memory)
@@ -1818,7 +3056,6 @@ class LisSimulatorGUI(tk.Tk):
             + ", ".join(f"{bc} ({len(items)} tests)" for bc, items in groups)
         )
 
-        # Apply Dedup-Bypass decimal nudge per tube group on repeat pushes
         key = f"{proto}:{uid}:{sample_id}"
         count = self.push_counter.get(key, 0) + 1
         self.push_counter[key] = count
@@ -1845,91 +3082,130 @@ class LisSimulatorGUI(tk.Tk):
             age_hrs = 0.0
         msg_ts = get_message_timestamp(age_hrs)
 
-        batches = build_payload(proto, uid, sample_id, active_results, self.carets_var.get(), ts=msg_ts)
+        batches = build_payload(proto, uid, sample_id, active_results, self.carets_var.get(), ts=msg_ts, fault=fault)
 
         mode = self.transport_var.get()
         host = self.host_var.get().strip()
-        port = int(self.port_var.get().strip() or "7010")
+        try:
+            port = int(self.port_var.get().strip() or "7060")
+        except ValueError:
+            messagebox.showerror("Invalid Port", "Port must be a valid integer.")
+            return
         com_port = self.com_var.get().strip()
         baud = int(self.baud_var.get().strip() or "9600")
+        moxa_mode = self.moxa_var.get()
 
         self.push_btn.configure(state=tk.DISABLED)
         threading.Thread(
             target=self._transmit_worker,
-            args=(mode, host, port, com_port, baud, proto, batches),
+            args=(mode, host, port, com_port, baud, proto, batches, moxa_mode, fault),
             daemon=True,
         ).start()
 
     def _transmit_worker(
-        self, mode: str, host: str, port: int, com_port: str, baud: int, proto: str, batches
+        self,
+        mode: str,
+        host: str,
+        port: int,
+        com_port: str,
+        baud: int,
+        proto: str,
+        batches,
+        moxa_mode: bool = False,
+        fault: str = "None (Normal Clean Wire)",
     ) -> None:
-        try:
-            if mode == "TCP Client":
-                if self.tcp_session_key != (host, port) or self.tcp_session is None or self.tcp_session.sock is None:
-                    if self.tcp_session:
-                        self.tcp_session.close()
-                    self.tcp_session = TcpClientSession(host, port)
-                    self.tcp_session_key = (host, port)
-                    self.tcp_session.open(self.log)
-                    self.after(0, lambda: self._set_conn_state(True, f"● Connected ({host}:{port})"))
-                self._run_protocol(
-                    self.tcp_session.send,
-                    self.tcp_session.recv,
-                    self.tcp_session.reconnect,
-                    proto,
-                    batches,
-                )
+        with self.io_lock:
+            try:
+                if fault != "None (Normal Clean Wire)":
+                    self.log(f"[WARN] Active Fault Injection: {fault}")
 
-            elif mode == "TCP Server":
-                if self.tcp_server_conn is not None:
+                if mode == "TCP Client":
+                    if self.tcp_session_key != (host, port) or self.tcp_session is None or self.tcp_session.sock is None:
+                        if self.tcp_session:
+                            self.tcp_session.close()
+                        self.tcp_session = TcpClientSession(host, port)
+                        self.tcp_session_key = (host, port)
+                        self.tcp_session.open(self.log)
+                        self.after(0, lambda: self._set_conn_state(True, f"● Connected ({host}:{port})"))
+                    self._run_protocol(
+                        lambda d: send_with_optional_moxa(self.tcp_session.send, d, moxa_mode),
+                        self.tcp_session.recv,
+                        self.tcp_session.reconnect,
+                        proto,
+                        batches,
+                        fault=fault,
+                    )
+
+                elif mode == "TCP Server":
+                    if self.tcp_server_conn is None:
+                        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                        srv.bind((host, port))
+                        srv.listen(1)
+                        srv.settimeout(30.0)
+                        self.tcp_server_sock = srv
+                        self.log(f"[*] TCP Server listening on {host}:{port} (waiting up to 30s for Chiron)...")
+                        conn, addr = srv.accept()
+                        conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                        conn.settimeout(15.0)
+                        self.tcp_server_conn = conn
+                        self.log(f"[✓] Driver connected from {addr[0]}:{addr[1]}")
+                        self.after(0, lambda: self._set_conn_state(True, f"● Client {addr[0]}:{addr[1]}"))
+
                     conn = self.tcp_server_conn
                     def _recv(sz=1):
                         try:
                             return conn.recv(sz)
                         except socket.timeout:
                             return b""
-                    self._run_protocol(conn.sendall, _recv, None, proto, batches)
-                else:
-                    self._connect_worker(mode, host, port, com_port, baud)
-                    if self.tcp_server_conn:
-                        conn = self.tcp_server_conn
-                        def _recv(sz=1):
-                            try:
-                                return conn.recv(sz)
-                            except socket.timeout:
-                                return b""
-                        self._run_protocol(conn.sendall, _recv, None, proto, batches)
+                    self._run_protocol(
+                        lambda d: send_with_optional_moxa(conn.sendall, d, moxa_mode),
+                        _recv,
+                        None,
+                        proto,
+                        batches,
+                        fault=fault,
+                    )
 
-            elif mode == "Serial COM":
-                if serial is None:
-                    raise RuntimeError("pyserial not installed. Run: python -m pip install pyserial")
-                if self.serial_session is not None and self.serial_session.is_open:
-                    ser = self.serial_session
-                    def _send(d: bytes):
-                        ser.write(d)
-                        ser.flush()
-                    self._run_protocol(_send, ser.read, None, proto, batches)
-                else:
-                    self.log(f"[*] Opening {com_port} @ {baud} baud...")
-                    ser = serial.Serial(com_port, baudrate=baud, timeout=2.0, dsrdtr=False, rtscts=False)
-                    time.sleep(0.25)
-                    ser.reset_input_buffer()
-                    ser.reset_output_buffer()
-                    try:
+                elif mode == "Serial COM":
+                    if serial is None:
+                        raise RuntimeError("pyserial not installed. Run: python -m pip install pyserial")
+                    if self.serial_session is not None and self.serial_session.is_open:
+                        ser = self.serial_session
                         def _send(d: bytes):
                             ser.write(d)
                             ser.flush()
-                        self._run_protocol(_send, ser.read, None, proto, batches)
-                    finally:
-                        ser.close()
+                        self._run_protocol(_send, ser.read, None, proto, batches, fault=fault)
+                    else:
+                        self.log(f"[*] Opening {com_port} @ {baud} baud...")
+                        ser = serial.Serial(com_port, baudrate=baud, timeout=2.0, dsrdtr=False, rtscts=False)
+                        time.sleep(0.25)
+                        ser.reset_input_buffer()
+                        ser.reset_output_buffer()
+                        try:
+                            def _send(d: bytes):
+                                ser.write(d)
+                                ser.flush()
+                            self._run_protocol(_send, ser.read, None, proto, batches, fault=fault)
+                        finally:
+                            ser.close()
 
-        except Exception as exc:
-            self.log(f"[!] Transmission Error: {exc}")
-            self._disconnect_transport(silent=True)
-        finally:
-            self.after(0, lambda: self.push_btn.configure(state=tk.NORMAL))
+            except Exception as exc:
+                self.log(f"[!] Transmission Error: {exc}")
+                self._disconnect_transport(silent=True)
+            finally:
+                if not self._closing:
+                    self.after(0, lambda: self.push_btn.configure(state=tk.NORMAL))
 
-    def _run_protocol(self, send_fn, recv_fn, reconnect_fn, proto: str, batches) -> None:
+    def _run_protocol(
+        self,
+        send_fn,
+        recv_fn,
+        reconnect_fn,
+        proto: str,
+        batches,
+        fault: str = "None (Normal Clean Wire)",
+    ) -> None:
         total_tubes = len(batches)
         for tube_idx, (barcode, payload) in enumerate(batches, start=1):
             self.log(f"=== Transmitting Tube {tube_idx}/{total_tubes}: {barcode} ===")
@@ -1937,8 +3213,14 @@ class LisSimulatorGUI(tk.Tk):
             if proto in ("1", "4", "5"):
                 ok = False
                 for attempt in range(1, 6):
-                    if reconnect_fn and getattr(self.tcp_session, "sock", None) is None:
+                    if reconnect_fn and (self.tcp_session is None or getattr(self.tcp_session, "sock", None) is None):
+                        if self.tcp_session is None:
+                            self.tcp_session = TcpClientSession(
+                                self.host_var.get().strip(), int(self.port_var.get().strip() or "7060")
+                            )
                         reconnect_fn(self.log)
+                    if self.tcp_session and self.tcp_session.sock:
+                        self.tcp_session.sock.settimeout(2.0)
                     self.log(f"[TX] 0x05 (ENQ) [Attempt {attempt}/5]")
                     try:
                         send_fn(ENQ)
@@ -1948,20 +3230,32 @@ class LisSimulatorGUI(tk.Tk):
                             self.tcp_session.close()
                         resp = b""
                     if resp == ACK:
+                        if self.tcp_session and self.tcp_session.sock:
+                            self.tcp_session.sock.settimeout(15.0)
                         self.log("[RX] 0x06 (ACK) - Handshake OK!")
                         ok = True
                         break
-                    self.log(f"[*] No ACK yet (got {resp!r}), retrying on same connection...")
-                    time.sleep(1.0)
+                    self.log(f"[*] No ACK yet (got {resp!r}), retrying...")
+                    time.sleep(0.8)
 
                 if not ok:
                     self.log(f"[!] Handshake failed for {barcode} after 5 attempts.")
                     return
 
                 for idx, frame in enumerate(payload, start=1):
+                    if fault == "Wire: 16s Inter-Frame Timeout Stall" and idx == 3:
+                        self.log("[WARN] [FAULT] Stalling 16.0s before Frame 3 to test driver inter-frame timeout...")
+                        time.sleep(16.0)
+
                     preview = frame[1:-4].decode("ascii", errors="replace").replace("\r", " ")
                     self.log(f"[TX] Frame {idx}/{len(payload)}: {preview}")
                     send_fn(frame)
+
+                    if fault == "Wire: Mid-Transmission Socket Drop (Before EOT)" and idx == 3:
+                        self.log("[WARN] [FAULT] Dropping TCP socket mid-transmission before EOT!")
+                        self._disconnect_transport(silent=True)
+                        return
+
                     resp = recv_fn(1)
                     if resp == ACK:
                         self.log("[RX] 0x06 (ACK)")
@@ -2017,11 +3311,8 @@ class LisSimulatorGUI(tk.Tk):
         self.log_queue.put(f"[{ts}] {msg}")
 
     def _drain_log_queue(self) -> None:
-        self.log_box.tag_config("error", foreground="#f87171")    # Red
-        self.log_box.tag_config("success", foreground="#4ade80")  # Green
-        self.log_box.tag_config("warn", foreground="#facc15")     # Yellow
-        self.log_box.tag_config("driver", foreground="#38bdf8")   # Cyan
-
+        if self._closing:
+            return
         while not self.log_queue.empty():
             line = self.log_queue.get_nowait()
             lower = line.lower()
@@ -2049,32 +3340,44 @@ class LisSimulatorGUI(tk.Tk):
     def _start_chiron_log_watcher(self) -> None:
         threading.Thread(target=self._watch_chiron_log, daemon=True).start()
 
-    def _get_latest_chiron_log(self) -> str | None:
-        files = glob.glob(os.path.join(CHIRON_DIR, "*console.log"))
+    def _get_latest_chiron_log(self, target_dir: str) -> str | None:
+        files = glob.glob(os.path.join(target_dir, "**", "*console.log"), recursive=True)
         if not files:
             return None
         return max(files, key=os.path.getmtime)
 
     def _watch_chiron_log(self) -> None:
-        current_path = self._get_latest_chiron_log()
-        if not current_path:
-            self.log(f"[WARN] No *console.log found in: {CHIRON_DIR}")
-            return
-
-        self.log(f"[*] Watching Chiron driver log: {os.path.basename(current_path)}")
-        f = open(current_path, "r", encoding="utf-8", errors="replace")
-        f.seek(0, os.SEEK_END)  # Start at end so old history isn't replayed
+        active_dir = self.watched_dir
+        current_path = self._get_latest_chiron_log(active_dir)
+        f = None
 
         try:
-            while True:
+            while not self._closing:
+                if self.watched_dir != active_dir:
+                    active_dir = self.watched_dir
+                    if f:
+                        f.close()
+                        f = None
+                    current_path = None
+
+                if f is None:
+                    current_path = self._get_latest_chiron_log(active_dir)
+                    if current_path:
+                        f = open(current_path, "r", encoding="utf-8", errors="replace")
+                        f.seek(0, os.SEEK_END)
+                        self.log(f"[*] Watching Chiron driver log: {current_path}")
+                    else:
+                        time.sleep(1.0)
+                        continue
+
                 line = f.readline()
                 if not line:
-                    newest = self._get_latest_chiron_log()
+                    newest = self._get_latest_chiron_log(active_dir)
                     if newest and newest != current_path:
                         f.close()
                         current_path = newest
                         f = open(current_path, "r", encoding="utf-8", errors="replace")
-                        self.log(f"[*] Switched to new Chiron log: {os.path.basename(current_path)}")
+                        self.log(f"[*] Switched to new Chiron log: {current_path}")
                     time.sleep(0.2)
                     continue
 
@@ -2090,9 +3393,11 @@ class LisSimulatorGUI(tk.Tk):
                 elif any(w in lower for w in ("uploading translated", "submitted results", "payload was processed")):
                     self.log(f"[DRIVER] {clean}")
         except Exception as exc:
-            self.log(f"[!] Chiron log watcher stopped: {exc}")
+            if not self._closing:
+                self.log(f"[!] Chiron log watcher stopped: {exc}")
         finally:
-            f.close()
+            if f:
+                f.close()
 
     def _clear_log(self) -> None:
         self.log_box.configure(state=tk.NORMAL)
@@ -2106,7 +3411,35 @@ class LisSimulatorGUI(tk.Tk):
             self.clipboard_append(content)
             self.log("[✓] Live Wire Log copied to clipboard.")
 
+    def _save_log_to_txt(self) -> None:
+        log_content = self.log_box.get("1.0", tk.END).strip()
+        if not log_content:
+            messagebox.showinfo("Empty Log", "There is nothing in the Live Wire Log to save.")
+            return
+
+        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+        sample_tag = re.sub(r"[^A-Za-z0-9_-]+", "_", self.sample_var.get().strip()) or "session"
+        default_name = f"wire_log_{sample_tag}_{ts}.txt"
+
+        filepath = filedialog.asksaveasfilename(
+            title="Save Live Wire Log",
+            defaultextension=".txt",
+            initialfile=default_name,
+            filetypes=[("Text Files", "*.txt"), ("All Files", "*.*")],
+        )
+        if not filepath:
+            return
+
+        try:
+            with open(filepath, "w", encoding="utf-8") as f:
+                f.write(log_content + "\n")
+            self.log(f"[✓] Saved Live Wire Log -> {filepath}")
+        except Exception as exc:
+            messagebox.showerror("Save Failed", f"Could not save log file:\n{exc}")
+
     def _on_close(self) -> None:
+        self._closing = True
+        self._persist_settings()
         self._disconnect_transport(silent=True)
         self.destroy()
 
