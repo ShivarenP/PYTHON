@@ -35,7 +35,7 @@ SAMPLES_DIR = BASE_DIR / "saved_samples"
 TUBE_MEMORY_FILE = BASE_DIR / "tube_memory.json"
 SETTINGS_FILE = BASE_DIR / "settings.json"
 
-APP_VERSION = "1.5.5"
+APP_VERSION = "1.5.6"
 GITHUB_REPO = "ShivarenP/PYTHON"
 CHIRON_ROOT_DIR = Path(r"C:\chiron")
 
@@ -1833,9 +1833,9 @@ class LisSimulatorGUI(tk.Tk):
         main_pane.add(right_frame, weight=1)
 
         # 0. Chiron Driver Launcher & Process Manager
-        drv_frame = ttk.LabelFrame(right_frame, text="0. Chiron Instrument Driver Manager (C:\\chiron)", padding=8)
-        drv_frame.pack(fill=tk.X, pady=(0, 4))
-        drv_frame.columnconfigure(1, weight=1)
+        self.drv_frame = ttk.LabelFrame(right_frame, text="0. Chiron Instrument Driver Manager (C:\\chiron)", padding=8)
+        self.drv_frame.pack(fill=tk.X, pady=(0, 4))
+        self.drv_frame.columnconfigure(1, weight=1)
 
         ttk.Label(drv_frame, text="Driver EXE:").grid(row=0, column=0, sticky="w", padx=(0, 6))
         self.driver_var = tk.StringVar(value=self.settings.get("selected_driver", ""))
@@ -1879,10 +1879,10 @@ class LisSimulatorGUI(tk.Tk):
         attach_tooltip(btn_drv_folder, "Open the selected driver's folder in Windows Explorer.")
 
         # 1. Protocol & Sample Metadata
-        meta_frame = ttk.LabelFrame(right_frame, text="1. Analyzer & Default Barcode Configuration", padding=6)
-        meta_frame.pack(fill=tk.X, pady=(0, 4))
-        meta_frame.columnconfigure(1, weight=2)
-        meta_frame.columnconfigure(3, weight=1)
+        self.meta_frame = ttk.LabelFrame(right_frame, text="1. Analyzer & Default Barcode Configuration", padding=6)
+        self.meta_frame.pack(fill=tk.X, pady=(0, 4))
+        self.meta_frame.columnconfigure(1, weight=2)
+        self.meta_frame.columnconfigure(3, weight=1)
 
         saved_proto = self.settings.get("protocol", "5")
         if saved_proto not in PROTOCOLS:
@@ -2046,10 +2046,10 @@ class LisSimulatorGUI(tk.Tk):
         attach_tooltip(btn_herc, "Copy raw wire frames formatted with $02/$0D/$03 hex escapes for Hercules Terminal.")
 
         # 3. Transport Settings & Transmit Controls
-        trans_frame = ttk.LabelFrame(right_frame, text="3. Transport & Transmit", padding=6)
-        trans_frame.pack(fill=tk.X, pady=(0, 4))
-        trans_frame.columnconfigure(3, weight=1)
-        trans_frame.columnconfigure(5, weight=1)
+        self.trans_frame = ttk.LabelFrame(right_frame, text="3. Transport & Transmit", padding=6)
+        self.trans_frame.pack(fill=tk.X, pady=(0, 4))
+        self.trans_frame.columnconfigure(3, weight=1)
+        self.trans_frame.columnconfigure(5, weight=1)
 
         self.transport_var = tk.StringVar(value=self.settings.get("transport", "TCP Client"))
         ttk.Label(trans_frame, text="Mode:").grid(row=0, column=0, sticky="w", padx=(0, 6))
@@ -2123,8 +2123,8 @@ class LisSimulatorGUI(tk.Tk):
         self._on_transport_changed()
 
         # 4. Live Wire Monitor Log
-        log_frame = ttk.LabelFrame(right_frame, text="4. Live Wire & Chiron Driver Log", padding=6)
-        log_frame.pack(fill=tk.BOTH, expand=True)
+        self.log_frame = ttk.LabelFrame(right_frame, text="4. Live Wire & Chiron Driver Log", padding=6)
+        self.log_frame.pack(fill=tk.BOTH, expand=True)
 
         log_btns = ttk.Frame(log_frame)
         log_btns.pack(side=tk.BOTTOM, fill=tk.X, pady=(5, 0))
@@ -2143,6 +2143,11 @@ class LisSimulatorGUI(tk.Tk):
         btn_save_log = ttk.Button(log_btns, text="Save Log", command=self._save_log_to_txt)
         btn_save_log.pack(side=tk.RIGHT, padx=(0, 6))
         attach_tooltip(btn_save_log, "Export the Live Wire Log to a .txt file.")
+
+        self.log_expanded = False
+        self.expand_log_btn = ttk.Button(log_btns, text="Expand Log", command=self._toggle_expand_log)
+        self.expand_log_btn.pack(side=tk.RIGHT, padx=(0, 6))
+        attach_tooltip(self.expand_log_btn, "Expand the Live Wire Log to fill the full window, or restore the normal view.")
 
         self.log_box = scrolledtext.ScrolledText(
             log_frame, height=11, font=("Consolas", 9), bg="#0f172a", fg="#e2e8f0", state=tk.DISABLED
@@ -3398,6 +3403,23 @@ class LisSimulatorGUI(tk.Tk):
         finally:
             if f:
                 f.close()
+
+    def _toggle_expand_log(self) -> None:
+        self.log_expanded = not getattr(self, "log_expanded", False)
+        if self.log_expanded:
+            self.drv_frame.pack_forget()
+            self.meta_frame.pack_forget()
+            self.res_frame.pack_forget()
+            self.trans_frame.pack_forget()
+            self.expand_log_btn.configure(text="Restore View")
+        else:
+            self.log_frame.pack_forget()
+            self.drv_frame.pack(fill=tk.X, pady=(0, 4))
+            self.meta_frame.pack(fill=tk.X, pady=(0, 4))
+            self.res_frame.pack(fill=tk.BOTH, expand=True, pady=(0, 4))
+            self.trans_frame.pack(fill=tk.X, pady=(0, 4))
+            self.log_frame.pack(fill=tk.BOTH, expand=True)
+            self.expand_log_btn.configure(text="Expand Log")
 
     def _clear_log(self) -> None:
         self.log_box.configure(state=tk.NORMAL)
