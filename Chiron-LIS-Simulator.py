@@ -1,4 +1,4 @@
-from collections import defaultdict
+﻿from collections import defaultdict
 import ctypes
 from ctypes import wintypes
 from datetime import datetime, timedelta, timezone
@@ -1130,64 +1130,64 @@ class TubeAssignmentDialog(tk.Toplevel):
 
 class UserManualDialog(tk.Toplevel):
     SECTIONS = {
-        "1. Quick Start Guide": """CHIRON LIS SIMULATOR — QUICK START GUIDE
+        "1. Quick Start Guide": """CHIRON LIS SIMULATOR â€” QUICK START GUIDE
 
-1. LAUNCHING & MANAGING CHIRON DRIVERS (Section 0 — Top Bar)
-   • Use the 'Chiron Driver' bar to pick any installed driver under C:\\chiron.
-   • Click '▶ Start (Admin)' or '↻ Restart' to launch the driver elevated with its
-     correct working folder—no need to open File Explorer or right-click Run as Admin.
+1. LAUNCHING & MANAGING CHIRON DRIVERS (Section 0 â€” Top Bar)
+   â€¢ Use the 'Chiron Driver' bar to pick any installed driver under C:\\chiron.
+   â€¢ Click 'â–¶ Start (Admin)' or 'â†» Restart' to launch the driver elevated with its
+     correct working folderâ€”no need to open File Explorer or right-click Run as Admin.
 
-2. MOXA NPORT HARDWARE SIMULATOR ('🔌 Moxa Sim' Button)
-   • Click '🔌 Moxa Sim' in the top bar to open the standalone Moxa NPort 5110/5150
+2. MOXA NPORT HARDWARE SIMULATOR ('ðŸ”Œ Moxa Sim' Button)
+   â€¢ Click 'ðŸ”Œ Moxa Sim' in the top bar to open the standalone Moxa NPort 5110/5150
      Serial-to-Ethernet Simulator.
-   • Point Chiron-LIS-Simulator (TCP Client) to Moxa's Analyzer Bridge port (50551),
+   â€¢ Point Chiron-LIS-Simulator (TCP Client) to Moxa's Analyzer Bridge port (50551),
      and point the Chiron driver to Moxa's Host TCP port (50550) to test the complete
      3-node lab workflow (Analyzer -> Moxa -> Chiron).
 
 3. SELECT YOUR ANALYZER PROTOCOL (Section 1)
-   • Siemens CA-600 / CS-2500 (Bidir ASTM): Coagulation analyzer wire format (Port 7060).
-   • Cobas e411 / c311 (Roche ASTM): Chemistry / Immunoassay format (Port 7080).
-   • ASTM (Standard E1381/E1394): Standard bidirectional / unidirectional ASTM (Port 7010).
-   • HL7 (v2.x MLLP) & Beckman AU Native ASCII: Specialized transport formats.
+   â€¢ Siemens CA-600 / CS-2500 (Bidir ASTM): Coagulation analyzer wire format (Port 7060).
+   â€¢ Cobas e411 / c311 (Roche ASTM): Chemistry / Immunoassay format (Port 7080).
+   â€¢ ASTM (Standard E1381/E1394): Standard bidirectional / unidirectional ASTM (Port 7010).
+   â€¢ HL7 (v2.x MLLP) & Beckman AU Native ASCII: Specialized transport formats.
 
 4. BIDIRECTIONAL ORDER DOWNLOAD (QUERY ORDERS) & PUSH SAMPLE
-   • Enter a full tube barcode (e.g. 85308841-CIT1) or bare requisition # (85308841).
-   • Click 'QUERY ORDERS' to download pending orders, click 'Generate Results', then
+   â€¢ Enter a full tube barcode (e.g. 85308841-CIT1) or bare requisition # (85308841).
+   â€¢ Click 'QUERY ORDERS' to download pending orders, click 'Generate Results', then
      click 'PUSH SAMPLE' to transmit results back to Chiron.""",
 
         "2. Analyzer Wire Specs": """WIRE PROTOCOL & FRAMING SPECIFICATIONS
 
-1. SYSMEX CA-600 / CS-2500 (Protocol 5 — Strict Class B ASTM)
-   • Query (Analyzer -> Host):
+1. SYSMEX CA-600 / CS-2500 (Protocol 5 â€” Strict Class B ASTM)
+   â€¢ Query (Analyzer -> Host):
        H|\\^&|||CA-600^ 00-07||||||||1
        Q|1|000001^01^  85308841-CIT1^B||^^^ALL||||||||N
        L|1|N
-   • Host Order Reply (Host -> Analyzer):
+   â€¢ Host Order Reply (Host -> Analyzer):
        H|\\^&|||||||||||1
        P|1|85308841|||Patient^Name
        O|1||000001^01^  85308841-CIT1^B|^^^040^PT      ^100\\^^^050^PTT     ^100|R|...|||||N
        L|1|N
-   • Result Upload (Analyzer -> Host):
+   â€¢ Result Upload (Analyzer -> Host):
        Specimen ID is placed in O Field 4 (InstrumentSpecimenID) with 6-digit rack,
        2-digit position, and 15-char right-aligned barcode.
        Assay Codes: 040 (PT), 041 (PT%), 044 (PT INR), 050 (PTT), 060 (Fbg),
                     610 (DDi), 700 (+DDi).
 
 2. ROCHE COBAS c 311 / e 411 (Protocol 4)
-   • Uses ^^^<Code>^ framing and places Specimen ID in O Field 3 (SampleID).
-   • No-order response uses ActionCode 'C' (O|1|<barcode>|0||R||||||C).""",
+   â€¢ Uses ^^^<Code>^ framing and places Specimen ID in O Field 3 (SampleID).
+   â€¢ No-order response uses ActionCode 'C' (O|1|<barcode>|0||R||||||C).""",
 
         "3. Moxa NPort & Hardware": """TESTING MOXA NPORT SERIAL-TO-ETHERNET BRIDGES
 
-1. STANDALONE MOXA NPORT SIMULATOR ('🔌 Moxa Sim')
-   • Reproduces Moxa's Serial Settings (9600, 8-N-1), Operating Settings (TCP Server /
+1. STANDALONE MOXA NPORT SIMULATOR ('ðŸ”Œ Moxa Sim')
+   â€¢ Reproduces Moxa's Serial Settings (9600, 8-N-1), Operating Settings (TCP Server /
      TCP Client, Inactivity Time, Max Connection), and Data Packing (Packing Length,
      Delimiter 1 & 2, Force Transmit ms).
-   • Use 'Preset: Clinic 1ms Bug' to reproduce 1ms packet fragmentation at 9600 baud,
+   â€¢ Use 'Preset: Clinic 1ms Bug' to reproduce 1ms packet fragmentation at 9600 baud,
      or 'Preset: Clean Lab' (Force Transmit = 10ms).
 
 2. BUILT-IN MOXA 9600-BAUD BRIDGE CHECKBOX
-   • Quick single-app toggle that fragments outbound frames into 12–28 byte TCP chunks
+   â€¢ Quick single-app toggle that fragments outbound frames into 12â€“28 byte TCP chunks
      paced at 9600 baud.""",
 
         "4. Fault Injection": """PROTOCOL-AWARE REALISTIC FAULT INJECTION
@@ -1196,27 +1196,27 @@ The 'Fault Injection' dropdown in Section 1 dynamically loads real-world hardwar
 protocol edge cases tailored to the selected analyzer:
 
 1. UNIVERSAL WIRE & MOXA FAULTS
-   • Wire: Corrupt Checksum -> Flips hex checksum on Frame 2; driver must reply NAK (0x15).
-   • Wire: ENQ Line Collision -> Sends 0x05 back when Chiron sends 0x05 during download.
-   • Wire: Mid-Transmission Socket Drop -> Drops TCP socket before EOT.
-   • Wire: 16s Inter-Frame Timeout Stall -> Stalls 16s mid-stream to test timeout recovery.
+   â€¢ Wire: Corrupt Checksum -> Flips hex checksum on Frame 2; driver must reply NAK (0x15).
+   â€¢ Wire: ENQ Line Collision -> Sends 0x05 back when Chiron sends 0x05 during download.
+   â€¢ Wire: Mid-Transmission Socket Drop -> Drops TCP socket before EOT.
+   â€¢ Wire: 16s Inter-Frame Timeout Stall -> Stalls 16s mid-stream to test timeout recovery.
 
 2. SIEMENS CA-600 / CS-2500 FAULTS
-   • CA-600: Clot Error ('-----' + Abnormal 'A')
-   • CA-600: Manual Unbarcoded Rack ('^M' + blank ID)
-   • CA-600: Auto-Dilution Factor ('^2' instead of '^1')
-   • CA-600: Reject Host Order (NAK 0x15 on O frame)
+   â€¢ CA-600: Clot Error ('-----' + Abnormal 'A')
+   â€¢ CA-600: Manual Unbarcoded Rack ('^M' + blank ID)
+   â€¢ CA-600: Auto-Dilution Factor ('^2' instead of '^1')
+   â€¢ CA-600: Reject Host Order (NAK 0x15 on O frame)
 
 3. ROCHE COBAS / ASTM / HL7 / BECKMAN AU FAULTS
-   • Cobas: Sample Short Alarm ('S' + C-record) & Multi-Frame ETB (0x17) Split Record
-   • ASTM: Rerun Flag & Vote-Out ('R' + '----') & Missing Patient (P) Record
-   • HL7: Below-Linearity String OBX ('ST' + '<0.5') & Duplicate MSH-10 Control ID
-   • Beckman AU: Truncated Header (Missing 'E' marker)""",
+   â€¢ Cobas: Sample Short Alarm ('S' + C-record) & Multi-Frame ETB (0x17) Split Record
+   â€¢ ASTM: Rerun Flag & Vote-Out ('R' + '----') & Missing Patient (P) Record
+   â€¢ HL7: Below-Linearity String OBX ('ST' + '<0.5') & Duplicate MSH-10 Control ID
+   â€¢ Beckman AU: Truncated Header (Missing 'E' marker)""",
     }
 
     def __init__(self, parent: tk.Tk):
         super().__init__(parent)
-        self.title(f"User Manual & Protocol Reference — Chiron LIS Simulator v{APP_VERSION}")
+        self.title(f"User Manual & Protocol Reference â€” Chiron LIS Simulator v{APP_VERSION}")
         self.geometry("760x540")
         self.minsize(640, 420)
         self.transient(parent)
@@ -1231,7 +1231,7 @@ protocol edge cases tailored to the selected analyzer:
         hdr.pack(fill=tk.X, pady=(0, 10))
         ttk.Label(
             hdr,
-            text="Chiron LIS Simulator — User Manual & Wire Reference",
+            text="Chiron LIS Simulator â€” User Manual & Wire Reference",
             font=("Segoe UI", 12, "bold"),
         ).pack(side=tk.LEFT)
         ttk.Label(
@@ -1309,7 +1309,7 @@ def fetch_latest_github_release(repo: str) -> dict | None:
         exe_assets: dict[str, str] = {}
         for asset in assets:
             name = str(asset.get("name", "")).strip()
-            if name.lower().endswith(".exe"):
+            if name.lower().endswith(".exe") and "setup" not in name.lower():
                 exe_assets[name] = str(asset.get("browser_download_url", ""))
 
         primary_url = next(
@@ -1397,7 +1397,7 @@ class ForcedUpdateDialog(tk.Toplevel):
         extra_txt = f"  (+ {', '.join(companions)})" if companions else ""
         ttk.Label(
             frame,
-            text=f"Installed: v{APP_VERSION}  →  Latest: {self.release_info['version']}{extra_txt}",
+            text=f"Installed: v{APP_VERSION}  â†’  Latest: {self.release_info['version']}{extra_txt}",
             font=("Segoe UI", 9),
         ).pack(anchor="w", pady=(2, 10))
 
@@ -1429,7 +1429,7 @@ class ForcedUpdateDialog(tk.Toplevel):
             self.after(
                 0,
                 lambda: self.status_var.set(
-                    "Running from .py source — build .exe to test binary self-replacement."
+                    "Running from .py source â€” build .exe to test binary self-replacement."
                 ),
             )
             return
@@ -1538,7 +1538,7 @@ class ChangelogHistoryDialog(tk.Toplevel):
 
         ttk.Label(
             frame,
-            text=f"Chiron LIS Simulator — Release Notes (Installed: v{APP_VERSION})",
+            text=f"Chiron LIS Simulator â€” Release Notes (Installed: v{APP_VERSION})",
             font=("Segoe UI", 11, "bold"),
         ).pack(anchor="w", pady=(0, 8))
 
@@ -1581,7 +1581,7 @@ class ChangelogHistoryDialog(tk.Toplevel):
         else:
             for idx, rel in enumerate(releases):
                 if idx > 0:
-                    self.text_box.insert(tk.END, "\n" + ("─" * 58) + "\n\n")
+                    self.text_box.insert(tk.END, "\n" + ("â”€" * 58) + "\n\n")
                 current_badge = "  (Current)" if rel["version"].lstrip("vV") == APP_VERSION.lstrip("vV") else ""
                 self.text_box.insert(tk.END, f"{rel['version']}{current_badge}\n", "ver_hdr")
                 if rel["date"]:
@@ -1665,7 +1665,7 @@ class LisSimulatorGUI(tk.Tk):
     def _apply_theme(self) -> None:
         t = THEMES["dark" if self.dark_mode else "light"]
         if hasattr(self, "theme_btn"):
-            self.theme_btn.configure(text="☀ Light Mode" if self.dark_mode else "☾ Dark Mode")
+            self.theme_btn.configure(text="â˜€ Light Mode" if self.dark_mode else "â˜¾ Dark Mode")
 
         style = ttk.Style(self)
         style.theme_use("clam")
@@ -1766,10 +1766,10 @@ class LisSimulatorGUI(tk.Tk):
             style="Header.TLabel",
             font=("Segoe UI", 11, "bold"),
         ).pack(side=tk.LEFT)
-        admin_badge = "  •  [ADMIN MODE]" if is_process_admin() else ""
+        admin_badge = "  â€¢  [ADMIN MODE]" if is_process_admin() else ""
         ttk.Label(
             title_box,
-            text=f"   v{APP_VERSION}  •  ASTM / HL7 / Sysmex CA-600 / Roche Cobas{admin_badge}",
+            text=f"   v{APP_VERSION}  â€¢  ASTM / HL7 / Sysmex CA-600 / Roche Cobas{admin_badge}",
             style="HeaderMuted.TLabel",
             font=("Segoe UI", 8),
         ).pack(side=tk.LEFT, pady=(2, 0))
@@ -1777,11 +1777,11 @@ class LisSimulatorGUI(tk.Tk):
         header_actions = ttk.Frame(top_header, style="Header.TFrame")
         header_actions.pack(side=tk.RIGHT)
 
-        moxa_btn = ttk.Button(header_actions, text="🔌 Moxa Sim", command=self._launch_moxa_simulator)
+        moxa_btn = ttk.Button(header_actions, text="ðŸ”Œ Moxa Sim", command=self._launch_moxa_simulator)
         moxa_btn.pack(side=tk.LEFT, padx=(0, 6))
         attach_tooltip(moxa_btn, "Launch the companion Moxa NPort 5110/5150 Serial-to-Ethernet Hardware Simulator.")
 
-        manual_btn = ttk.Button(header_actions, text="📖 User Manual", command=lambda: UserManualDialog(self))
+        manual_btn = ttk.Button(header_actions, text="ðŸ“– User Manual", command=lambda: UserManualDialog(self))
         manual_btn.pack(side=tk.LEFT, padx=(0, 6))
         attach_tooltip(
             manual_btn,
@@ -1792,7 +1792,7 @@ class LisSimulatorGUI(tk.Tk):
         changelog_btn.pack(side=tk.LEFT, padx=(0, 6))
         attach_tooltip(changelog_btn, "View release notes and version history from GitHub.")
 
-        self.theme_btn = ttk.Button(header_actions, text="☾ Dark Mode", command=self._toggle_theme)
+        self.theme_btn = ttk.Button(header_actions, text="â˜¾ Dark Mode", command=self._toggle_theme)
         self.theme_btn.pack(side=tk.LEFT)
         attach_tooltip(self.theme_btn, "Switch between Light Mode and Dark Mode.")
 
@@ -1849,7 +1849,7 @@ class LisSimulatorGUI(tk.Tk):
             "Auto-discovered Chiron driver executables in C:\\chiron. Selecting one updates the watched log folder, protocol, and available Fault Injections.",
         )
 
-        self.driver_status_var = tk.StringVar(value="● Stopped")
+        self.driver_status_var = tk.StringVar(value="â— Stopped")
         self.driver_status_lbl = ttk.Label(
             drv_frame, textvariable=self.driver_status_var, foreground="#dc2626", font=("Segoe UI", 9, "bold")
         )
@@ -1858,15 +1858,15 @@ class LisSimulatorGUI(tk.Tk):
         drv_btns = ttk.Frame(drv_frame)
         drv_btns.grid(row=0, column=3, sticky="e")
 
-        btn_drv_start = ttk.Button(drv_btns, text="▶ Start (Admin)", command=self._on_start_driver)
+        btn_drv_start = ttk.Button(drv_btns, text="â–¶ Start (Admin)", command=self._on_start_driver)
         btn_drv_start.pack(side=tk.LEFT, padx=(0, 4))
         attach_tooltip(btn_drv_start, "Launch the selected Chiron driver as Administrator with its working folder set automatically.")
 
-        btn_drv_restart = ttk.Button(drv_btns, text="↻ Restart", command=self._on_restart_driver)
+        btn_drv_restart = ttk.Button(drv_btns, text="â†» Restart", command=self._on_restart_driver)
         btn_drv_restart.pack(side=tk.LEFT, padx=(0, 4))
         attach_tooltip(btn_drv_restart, "Stop the running driver and immediately relaunch it as Administrator (handy after swapping a DLL).")
 
-        btn_drv_stop = ttk.Button(drv_btns, text="■ Stop", command=self._on_stop_driver)
+        btn_drv_stop = ttk.Button(drv_btns, text="â–  Stop", command=self._on_stop_driver)
         btn_drv_stop.pack(side=tk.LEFT, padx=(0, 4))
         attach_tooltip(btn_drv_stop, "Force-stop the selected Chiron driver process.")
 
@@ -1874,7 +1874,7 @@ class LisSimulatorGUI(tk.Tk):
         btn_drv_browse.pack(side=tk.LEFT, padx=(0, 4))
         attach_tooltip(btn_drv_browse, "Select any Chiron driver .exe outside C:\\chiron.")
 
-        btn_drv_folder = ttk.Button(drv_btns, text="📂", width=3, command=self._on_open_driver_folder)
+        btn_drv_folder = ttk.Button(drv_btns, text="ðŸ“‚", width=3, command=self._on_open_driver_folder)
         btn_drv_folder.pack(side=tk.LEFT)
         attach_tooltip(btn_drv_folder, "Open the selected driver's folder in Windows Explorer.")
 
@@ -1989,7 +1989,7 @@ class LisSimulatorGUI(tk.Tk):
         moxa_chk.pack(side=tk.LEFT)
         attach_tooltip(
             moxa_chk,
-            "Simulates a Moxa NPort RS-232-to-Ethernet converter by splitting outbound frames into 12–28 byte TCP chunks at 9600-baud pacing.",
+            "Simulates a Moxa NPort RS-232-to-Ethernet converter by splitting outbound frames into 12â€“28 byte TCP chunks at 9600-baud pacing.",
         )
 
         # 2. Results Input Area
@@ -2095,7 +2095,7 @@ class LisSimulatorGUI(tk.Tk):
         self.baud_combo.grid(row=1, column=3, sticky="w", pady=(7, 0))
         attach_tooltip(self.baud_combo, "Serial baud rate (Sysmex CA-600 default is 9600).")
 
-        self.conn_status_var = tk.StringVar(value="● Disconnected")
+        self.conn_status_var = tk.StringVar(value="â— Disconnected")
         self.conn_status_lbl = ttk.Label(
             trans_frame, textvariable=self.conn_status_var, foreground="#dc2626", font=("Segoe UI", 9, "bold")
         )
@@ -2153,7 +2153,7 @@ class LisSimulatorGUI(tk.Tk):
         status_bar = ttk.Frame(self, padding=(12, 3, 12, 6))
         status_bar.pack(fill=tk.X)
         self.footer_var = tk.StringVar(
-            value="Ready  •  Click '🔌 Moxa Sim' to open the Moxa NPort 5110/5150 Serial<->Ethernet Bridge Simulator."
+            value="Ready  â€¢  Click 'ðŸ”Œ Moxa Sim' to open the Moxa NPort 5110/5150 Serial<->Ethernet Bridge Simulator."
         )
         ttk.Label(status_bar, textvariable=self.footer_var, style="Muted.TLabel").pack(side=tk.LEFT)
 
@@ -2164,10 +2164,10 @@ class LisSimulatorGUI(tk.Tk):
         moxa_py = BASE_DIR / "Moxa-NPort-Simulator.py"
         if moxa_exe.exists():
             subprocess.Popen([str(moxa_exe)], cwd=str(BASE_DIR))
-            self.log(f"[✓] Launched {moxa_exe.name}")
+            self.log(f"[âœ“] Launched {moxa_exe.name}")
         elif moxa_py.exists():
             subprocess.Popen([sys.executable, str(moxa_py)], cwd=str(BASE_DIR))
-            self.log(f"[✓] Launched {moxa_py.name}")
+            self.log(f"[âœ“] Launched {moxa_py.name}")
         else:
             messagebox.showinfo(
                 "Moxa Simulator Not Found",
@@ -2232,15 +2232,15 @@ class LisSimulatorGUI(tk.Tk):
     def _update_driver_status_now(self) -> None:
         exe_path = self._get_selected_driver_path()
         if not exe_path:
-            self.driver_status_var.set("● Not Found")
+            self.driver_status_var.set("â— Not Found")
             self.driver_status_lbl.configure(foreground="#64748b")
             return
         running = is_exe_running(exe_path.name)
         if running:
-            self.driver_status_var.set("● Running")
+            self.driver_status_var.set("â— Running")
             self.driver_status_lbl.configure(foreground="#16a34a")
         else:
-            self.driver_status_var.set("● Stopped")
+            self.driver_status_var.set("â— Stopped")
             self.driver_status_lbl.configure(foreground="#dc2626")
 
     def _poll_driver_status(self) -> None:
@@ -2254,7 +2254,7 @@ class LisSimulatorGUI(tk.Tk):
                     self.after(
                         0,
                         lambda r=running: (
-                            self.driver_status_var.set("● Running" if r else "● Stopped"),
+                            self.driver_status_var.set("â— Running" if r else "â— Stopped"),
                             self.driver_status_lbl.configure(foreground="#16a34a" if r else "#dc2626"),
                         ),
                     )
@@ -2274,7 +2274,7 @@ class LisSimulatorGUI(tk.Tk):
         self.watched_lbl_var.set(f"Driver Log: {self.watched_dir}")
         ok, detail = launch_exe_as_admin(exe_path)
         if ok:
-            self.log(f"[✓] Launched {exe_path.name} ({detail}) [cwd: {exe_path.parent}]")
+            self.log(f"[âœ“] Launched {exe_path.name} ({detail}) [cwd: {exe_path.parent}]")
             self.after(1000, self._update_driver_status_now)
         else:
             self.log(f"[!] Failed to launch {exe_path.name}: {detail}")
@@ -2299,7 +2299,7 @@ class LisSimulatorGUI(tk.Tk):
             self.after(0, lambda: self.watched_lbl_var.set(f"Driver Log: {self.watched_dir}"))
             ok, detail = launch_exe_as_admin(exe_path)
             if ok:
-                self.log(f"[✓] Restarted {exe_path.name} ({detail}).")
+                self.log(f"[âœ“] Restarted {exe_path.name} ({detail}).")
             else:
                 self.log(f"[!] Could not relaunch {exe_path.name}: {detail}")
             time.sleep(0.8)
@@ -2321,7 +2321,7 @@ class LisSimulatorGUI(tk.Tk):
             self._disconnect_transport(silent=True)
             self.log(f"[*] Stopping {exe_path.name}...")
             if stop_exe_as_admin(exe_path.name):
-                self.log(f"[✓] Stopped {exe_path.name}.")
+                self.log(f"[âœ“] Stopped {exe_path.name}.")
             else:
                 self.log(f"[!] Could not stop {exe_path.name} (UAC cancelled or access denied).")
             if not self._closing:
@@ -2444,7 +2444,7 @@ class LisSimulatorGUI(tk.Tk):
         count = len(lines)
         label = "1 row" if count == 1 else f"{count} rows"
         self.res_frame.configure(
-            text=f"2. Results (Smart Paste: Code | Value | Unit  OR  Lab Table)  —  {label}"
+            text=f"2. Results (Smart Paste: Code | Value | Unit  OR  Lab Table)  â€”  {label}"
         )
 
     def _refresh_sample_list(self) -> None:
@@ -2536,7 +2536,7 @@ class LisSimulatorGUI(tk.Tk):
         }
         fpath.write_text(json.dumps(payload, indent=2), encoding="utf-8")
         self._refresh_sample_list()
-        self.log(f"[✓] Saved sample -> {fpath.name}")
+        self.log(f"[âœ“] Saved sample -> {fpath.name}")
 
     def _new_sample(self) -> None:
         self.sample_listbox.selection_clear(0, tk.END)
@@ -2646,7 +2646,7 @@ class LisSimulatorGUI(tk.Tk):
 
         self.clipboard_clear()
         self.clipboard_append("\n".join(lines))
-        self.log("[✓] Copied Hercules frames (HEX UNCHECKED) to clipboard.")
+        self.log("[âœ“] Copied Hercules frames (HEX UNCHECKED) to clipboard.")
 
     # ---------------- TRANSMISSION WORKER ----------------
 
@@ -2655,11 +2655,11 @@ class LisSimulatorGUI(tk.Tk):
             return
         self.is_connected = connected
         if connected:
-            self.conn_status_var.set(label or "● Connected")
+            self.conn_status_var.set(label or "â— Connected")
             self.conn_status_lbl.configure(foreground="#16a34a")
             self.connect_btn.configure(text="Disconnect", state=tk.NORMAL)
         else:
-            self.conn_status_var.set(label or "● Disconnected")
+            self.conn_status_var.set(label or "â— Disconnected")
             self.conn_status_lbl.configure(foreground="#dc2626")
             self.connect_btn.configure(text="Connect", state=tk.NORMAL)
 
@@ -2680,7 +2680,7 @@ class LisSimulatorGUI(tk.Tk):
         baud = int(self.baud_var.get().strip() or "9600")
 
         self.connect_btn.configure(state=tk.DISABLED)
-        self.conn_status_var.set("● Connecting...")
+        self.conn_status_var.set("â— Connecting...")
         self.conn_status_lbl.configure(foreground="#d97706")
 
         threading.Thread(
@@ -2699,8 +2699,8 @@ class LisSimulatorGUI(tk.Tk):
                     sess.open(self.log)
                     self.tcp_session = sess
                     self.tcp_session_key = (host, port)
-                    self.log(f"[✓] Connected (TCP Client) -> {host}:{port}")
-                    self.after(0, lambda: self._set_conn_state(True, f"● Connected ({host}:{port})"))
+                    self.log(f"[âœ“] Connected (TCP Client) -> {host}:{port}")
+                    self.after(0, lambda: self._set_conn_state(True, f"â— Connected ({host}:{port})"))
 
                 elif mode == "TCP Server":
                     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -2714,8 +2714,8 @@ class LisSimulatorGUI(tk.Tk):
                     conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
                     conn.settimeout(15.0)
                     self.tcp_server_conn = conn
-                    self.log(f"[✓] Driver connected from {addr[0]}:{addr[1]}")
-                    self.after(0, lambda: self._set_conn_state(True, f"● Client {addr[0]}:{addr[1]}"))
+                    self.log(f"[âœ“] Driver connected from {addr[0]}:{addr[1]}")
+                    self.after(0, lambda: self._set_conn_state(True, f"â— Client {addr[0]}:{addr[1]}"))
 
                 elif mode == "Serial COM":
                     if serial is None:
@@ -2726,8 +2726,8 @@ class LisSimulatorGUI(tk.Tk):
                     ser.reset_input_buffer()
                     ser.reset_output_buffer()
                     self.serial_session = ser
-                    self.log(f"[✓] Connected (Serial) -> {com_port} @ {baud}")
-                    self.after(0, lambda: self._set_conn_state(True, f"● Connected ({com_port})"))
+                    self.log(f"[âœ“] Connected (Serial) -> {com_port} @ {baud}")
+                    self.after(0, lambda: self._set_conn_state(True, f"â— Connected ({com_port})"))
 
             except Exception as exc:
                 self.log(f"[!] Connect failed: {exc}")
@@ -2855,7 +2855,7 @@ class LisSimulatorGUI(tk.Tk):
                             self.tcp_session = TcpClientSession(host, port)
                             self.tcp_session_key = (host, port)
                             self.tcp_session.open(self.log)
-                            self.after(0, lambda: self._set_conn_state(True, f"● Connected ({host}:{port})"))
+                            self.after(0, lambda: self._set_conn_state(True, f"â— Connected ({host}:{port})"))
 
                         if self.tcp_session.sock:
                             self.tcp_session.sock.settimeout(2.0)
@@ -2991,7 +2991,7 @@ class LisSimulatorGUI(tk.Tk):
 
                 if all_downloaded:
                     summary = ", ".join(f"{c} ({b})" for c, b in all_downloaded)
-                    self.log(f"[✓] Total downloaded: {len(all_downloaded)} test(s) -> {summary}")
+                    self.log(f"[âœ“] Total downloaded: {len(all_downloaded)} test(s) -> {summary}")
 
                     unit_lookup: dict[str, str] = {}
                     for panel_items in SAMPLE_PANELS.values():
@@ -3126,7 +3126,7 @@ class LisSimulatorGUI(tk.Tk):
                         self.tcp_session = TcpClientSession(host, port)
                         self.tcp_session_key = (host, port)
                         self.tcp_session.open(self.log)
-                        self.after(0, lambda: self._set_conn_state(True, f"● Connected ({host}:{port})"))
+                        self.after(0, lambda: self._set_conn_state(True, f"â— Connected ({host}:{port})"))
                     self._run_protocol(
                         lambda d: send_with_optional_moxa(self.tcp_session.send, d, moxa_mode),
                         self.tcp_session.recv,
@@ -3149,8 +3149,8 @@ class LisSimulatorGUI(tk.Tk):
                         conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
                         conn.settimeout(15.0)
                         self.tcp_server_conn = conn
-                        self.log(f"[✓] Driver connected from {addr[0]}:{addr[1]}")
-                        self.after(0, lambda: self._set_conn_state(True, f"● Client {addr[0]}:{addr[1]}"))
+                        self.log(f"[âœ“] Driver connected from {addr[0]}:{addr[1]}")
+                        self.after(0, lambda: self._set_conn_state(True, f"â— Client {addr[0]}:{addr[1]}"))
 
                     conn = self.tcp_server_conn
                     def _recv(sz=1):
@@ -3270,7 +3270,7 @@ class LisSimulatorGUI(tk.Tk):
 
                 self.log("[TX] 0x04 (EOT)")
                 send_fn(EOT)
-                self.log(f"[✓] Tube {barcode} transmitted cleanly!")
+                self.log(f"[âœ“] Tube {barcode} transmitted cleanly!")
 
             elif proto == "2":
                 self.log(f"[TX] Sending HL7 MLLP for {barcode} ({len(payload)} bytes)...")
@@ -3283,7 +3283,7 @@ class LisSimulatorGUI(tk.Tk):
                 if b"MSA|AE" in resp or b"MSA|AR" in resp or NAK in resp:
                     self.log(f"[!] LIS/Driver rejected HL7 message for {barcode}!")
                     return
-                self.log(f"[✓] HL7 Message for {barcode} transmitted cleanly!")
+                self.log(f"[âœ“] HL7 Message for {barcode} transmitted cleanly!")
 
             elif proto == "3":
                 self.log(f"[TX] Sending Beckman AU frame for {barcode} ({len(payload)} bytes)...")
@@ -3296,13 +3296,13 @@ class LisSimulatorGUI(tk.Tk):
                 if resp == NAK:
                     self.log(f"[!] Driver returned 0x15 (NAK) for Beckman AU {barcode}!")
                     return
-                self.log(f"[✓] Beckman AU frame for {barcode} transmitted cleanly!")
+                self.log(f"[âœ“] Beckman AU frame for {barcode} transmitted cleanly!")
 
             if tube_idx < total_tubes:
                 self.log("[*] Waiting 2.0s before next tube...")
                 time.sleep(2.0)
 
-        self.log(f"[✓] All {total_tubes} tube batch(es) completed!")
+        self.log(f"[âœ“] All {total_tubes} tube batch(es) completed!")
 
     # ---------------- LOGGING & CHIRON WATCHER ----------------
 
@@ -3319,7 +3319,7 @@ class LisSimulatorGUI(tk.Tk):
 
             if "[!]" in lower or "[err]" in lower or "error" in lower or "exception" in lower or "failed" in lower or "nak" in lower:
                 tag = "error"
-            elif "upload of result" in lower or "[✓]" in lower:
+            elif "upload of result" in lower or "[âœ“]" in lower:
                 tag = "success"
             elif "[driver]" in lower:
                 tag = "driver"
@@ -3389,7 +3389,7 @@ class LisSimulatorGUI(tk.Tk):
                 if any(w in lower for w in ("error", "exception", "failed", "warning", "timeout", "nak", "rejected")):
                     self.log(f"[!] [DRIVER] {clean}")
                 elif "upload of result" in lower and "complete" in lower:
-                    self.log(f"[✓] [DRIVER] {clean}")
+                    self.log(f"[âœ“] [DRIVER] {clean}")
                 elif any(w in lower for w in ("uploading translated", "submitted results", "payload was processed")):
                     self.log(f"[DRIVER] {clean}")
         except Exception as exc:
@@ -3409,7 +3409,7 @@ class LisSimulatorGUI(tk.Tk):
         if content:
             self.clipboard_clear()
             self.clipboard_append(content)
-            self.log("[✓] Live Wire Log copied to clipboard.")
+            self.log("[âœ“] Live Wire Log copied to clipboard.")
 
     def _save_log_to_txt(self) -> None:
         log_content = self.log_box.get("1.0", tk.END).strip()
@@ -3433,7 +3433,7 @@ class LisSimulatorGUI(tk.Tk):
         try:
             with open(filepath, "w", encoding="utf-8") as f:
                 f.write(log_content + "\n")
-            self.log(f"[✓] Saved Live Wire Log -> {filepath}")
+            self.log(f"[âœ“] Saved Live Wire Log -> {filepath}")
         except Exception as exc:
             messagebox.showerror("Save Failed", f"Could not save log file:\n{exc}")
 
