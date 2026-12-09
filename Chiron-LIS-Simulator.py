@@ -1837,10 +1837,10 @@ class LisSimulatorGUI(tk.Tk):
         self.drv_frame.pack(fill=tk.X, pady=(0, 4))
         self.drv_frame.columnconfigure(1, weight=1)
 
-        ttk.Label(drv_frame, text="Driver EXE:").grid(row=0, column=0, sticky="w", padx=(0, 6))
+        ttk.Label(self.drv_frame, text="Driver EXE:").grid(row=0, column=0, sticky="w", padx=(0, 6))
         self.driver_var = tk.StringVar(value=self.settings.get("selected_driver", ""))
         self.driver_combo = ttk.Combobox(
-            drv_frame, textvariable=self.driver_var, state="readonly", width=36
+            self.drv_frame, textvariable=self.driver_var, state="readonly", width=36
         )
         self.driver_combo.grid(row=0, column=1, sticky="ew", padx=(0, 8))
         self.driver_combo.bind("<<ComboboxSelected>>", self._on_driver_selected)
@@ -1851,11 +1851,11 @@ class LisSimulatorGUI(tk.Tk):
 
         self.driver_status_var = tk.StringVar(value="\u25cf Stopped")
         self.driver_status_lbl = ttk.Label(
-            drv_frame, textvariable=self.driver_status_var, foreground="#dc2626", font=("Segoe UI", 9, "bold")
+            self.drv_frame, textvariable=self.driver_status_var, foreground="#dc2626", font=("Segoe UI", 9, "bold")
         )
         self.driver_status_lbl.grid(row=0, column=2, sticky="w", padx=(0, 10))
 
-        drv_btns = ttk.Frame(drv_frame)
+        drv_btns = ttk.Frame(self.drv_frame)
         drv_btns.grid(row=0, column=3, sticky="e")
 
         btn_drv_start = ttk.Button(drv_btns, text="\u25b6 Start (Admin)", command=self._on_start_driver)
@@ -1888,10 +1888,10 @@ class LisSimulatorGUI(tk.Tk):
         if saved_proto not in PROTOCOLS:
             saved_proto = "5"
 
-        ttk.Label(meta_frame, text="Protocol:").grid(row=0, column=0, sticky="w", padx=(0, 6))
+        ttk.Label(self.meta_frame, text="Protocol:").grid(row=0, column=0, sticky="w", padx=(0, 6))
         self.proto_var = tk.StringVar(value=PROTOCOLS[saved_proto])
         self.proto_combo = ttk.Combobox(
-            meta_frame, textvariable=self.proto_var, values=list(PROTOCOLS.values()), state="readonly", width=28
+            self.meta_frame, textvariable=self.proto_var, values=list(PROTOCOLS.values()), state="readonly", width=28
         )
         self.proto_combo.grid(row=0, column=1, sticky="ew", padx=(0, 14))
         self.proto_combo.bind("<<ComboboxSelected>>", self._on_proto_changed)
@@ -1900,28 +1900,28 @@ class LisSimulatorGUI(tk.Tk):
             "Select the analyzer wire protocol. Automatically switches the watched Chiron driver log folder, default port, and Fault Injection list.",
         )
 
-        ttk.Label(meta_frame, text="Source UID:").grid(row=0, column=2, sticky="w", padx=(0, 6))
+        ttk.Label(self.meta_frame, text="Source UID:").grid(row=0, column=2, sticky="w", padx=(0, 6))
         self.uid_var = tk.StringVar(value=self.settings.get("source_uid", "CA-600"))
-        uid_entry = ttk.Entry(meta_frame, textvariable=self.uid_var, width=16)
+        uid_entry = ttk.Entry(self.meta_frame, textvariable=self.uid_var, width=16)
         uid_entry.grid(row=0, column=3, sticky="ew")
         attach_tooltip(
             uid_entry,
             "Instrument identifier placed in the ASTM H-record / HL7 MSH header (must match Chiron's Branch Instrument SourceUID when SourceUIDBinding is off).",
         )
 
-        ttk.Label(meta_frame, text="Default Barcode:").grid(row=1, column=0, sticky="w", padx=(0, 6), pady=(4, 0))
+        ttk.Label(self.meta_frame, text="Default Barcode:").grid(row=1, column=0, sticky="w", padx=(0, 6), pady=(4, 0))
         self.sample_var = tk.StringVar(value="85308841-CIT1")
-        sample_entry = ttk.Entry(meta_frame, textvariable=self.sample_var, width=22)
+        sample_entry = ttk.Entry(self.meta_frame, textvariable=self.sample_var, width=22)
         sample_entry.grid(row=1, column=1, sticky="ew", padx=(0, 14), pady=(4, 0))
         attach_tooltip(
             sample_entry,
             "Enter a full tube barcode (e.g. 85308841-CIT1) or a bare requisition # (e.g. 85308841) to query all 7 standard tube suffixes.",
         )
 
-        ttk.Label(meta_frame, text="Non-numeric:").grid(row=1, column=2, sticky="w", padx=(0, 6), pady=(4, 0))
+        ttk.Label(self.meta_frame, text="Non-numeric:").grid(row=1, column=2, sticky="w", padx=(0, 6), pady=(4, 0))
         self.non_num_var = tk.StringVar(value="skip")
         non_num_combo = ttk.Combobox(
-            meta_frame, textvariable=self.non_num_var, values=["skip", "dashes", "keep"], state="readonly", width=10
+            self.meta_frame, textvariable=self.non_num_var, values=["skip", "dashes", "keep"], state="readonly", width=10
         )
         non_num_combo.grid(row=1, column=3, sticky="w", pady=(4, 0))
         attach_tooltip(
@@ -1930,11 +1930,11 @@ class LisSimulatorGUI(tk.Tk):
         )
 
         # Row 2: Protocol-Aware Fault Injection Dropdown
-        ttk.Label(meta_frame, text="Fault Injection:").grid(row=2, column=0, sticky="w", padx=(0, 6), pady=(4, 0))
+        ttk.Label(self.meta_frame, text="Fault Injection:").grid(row=2, column=0, sticky="w", padx=(0, 6), pady=(4, 0))
         initial_faults = PROTOCOL_FAULTS.get(saved_proto, [])
         self.fault_var = tk.StringVar(value=initial_faults[0] if initial_faults else "")
         self.fault_combo = ttk.Combobox(
-            meta_frame,
+            self.meta_frame,
             textvariable=self.fault_var,
             values=tuple(initial_faults),
             state="readonly" if initial_faults else tk.DISABLED,
@@ -1946,14 +1946,14 @@ class LisSimulatorGUI(tk.Tk):
             "Inject realistic analyzer-specific or RS-232/Moxa wire faults. Empty/disabled if the selected instrument has no fault profiles implemented.",
         )
 
-        ttk.Label(meta_frame, text="Age (hrs ago):").grid(row=2, column=2, sticky="w", padx=(0, 6), pady=(4, 0))
+        ttk.Label(self.meta_frame, text="Age (hrs ago):").grid(row=2, column=2, sticky="w", padx=(0, 6), pady=(4, 0))
         self.age_hours_var = tk.StringVar(value="0")
-        age_entry = ttk.Entry(meta_frame, textvariable=self.age_hours_var, width=8)
+        age_entry = ttk.Entry(self.meta_frame, textvariable=self.age_hours_var, width=8)
         age_entry.grid(row=2, column=3, sticky="w", pady=(4, 0))
         attach_tooltip(age_entry, "Backdate the message timestamp by N hours (useful for testing specimen date-window matching).")
 
         # Row 3: Clean option checkboxes
-        opts_row = ttk.Frame(meta_frame)
+        opts_row = ttk.Frame(self.meta_frame)
         opts_row.grid(row=3, column=0, columnspan=4, sticky="w", pady=(5, 0))
 
         self.carets_var = tk.BooleanVar(value=True)
@@ -2052,9 +2052,9 @@ class LisSimulatorGUI(tk.Tk):
         self.trans_frame.columnconfigure(5, weight=1)
 
         self.transport_var = tk.StringVar(value=self.settings.get("transport", "TCP Client"))
-        ttk.Label(trans_frame, text="Mode:").grid(row=0, column=0, sticky="w", padx=(0, 6))
+        ttk.Label(self.trans_frame, text="Mode:").grid(row=0, column=0, sticky="w", padx=(0, 6))
         t_combo = ttk.Combobox(
-            trans_frame,
+            self.trans_frame,
             textvariable=self.transport_var,
             values=["TCP Client", "TCP Server", "Serial COM"],
             state="readonly",
@@ -2067,41 +2067,41 @@ class LisSimulatorGUI(tk.Tk):
             "TCP Client: Simulator connects to Chiron (ServerMode=true). TCP Server: Chiron connects to Simulator (ServerMode=false). Serial COM: Direct RS-232.",
         )
 
-        ttk.Label(trans_frame, text="Host / IP:").grid(row=0, column=2, sticky="w", padx=(0, 6))
+        ttk.Label(self.trans_frame, text="Host / IP:").grid(row=0, column=2, sticky="w", padx=(0, 6))
         self.host_var = tk.StringVar(value=self.settings.get("host", "172.16.106.181"))
-        self.host_entry = ttk.Entry(trans_frame, textvariable=self.host_var, width=18)
+        self.host_entry = ttk.Entry(self.trans_frame, textvariable=self.host_var, width=18)
         self.host_entry.grid(row=0, column=3, sticky="ew", padx=(0, 14))
         attach_tooltip(self.host_entry, "IP address of the Chiron driver PC (TCP Client) or 0.0.0.0 to bind all interfaces (TCP Server).")
 
-        ttk.Label(trans_frame, text="Port:").grid(row=0, column=4, sticky="w", padx=(0, 6))
+        ttk.Label(self.trans_frame, text="Port:").grid(row=0, column=4, sticky="w", padx=(0, 6))
         self.port_var = tk.StringVar(value=self.settings.get("port", "7060"))
-        self.port_entry = ttk.Entry(trans_frame, textvariable=self.port_var, width=9)
+        self.port_entry = ttk.Entry(self.trans_frame, textvariable=self.port_var, width=9)
         self.port_entry.grid(row=0, column=5, sticky="w")
         attach_tooltip(self.port_entry, "TCP port number (e.g., 7060 for CA-600, 7080 for Cobas c 311, 50551 for Moxa Sim Bridge).")
 
-        ttk.Label(trans_frame, text="COM:").grid(row=1, column=0, sticky="w", padx=(0, 6), pady=(4, 0))
+        ttk.Label(self.trans_frame, text="COM:").grid(row=1, column=0, sticky="w", padx=(0, 6), pady=(4, 0))
         com_defaults = self._detect_com_ports()
         saved_com = self.settings.get("com_port", "COM11" if "COM11" in com_defaults else com_defaults[0])
         self.com_var = tk.StringVar(value=saved_com)
-        self.com_combo = ttk.Combobox(trans_frame, textvariable=self.com_var, values=com_defaults, width=11)
+        self.com_combo = ttk.Combobox(self.trans_frame, textvariable=self.com_var, values=com_defaults, width=11)
         self.com_combo.grid(row=1, column=1, sticky="w", padx=(0, 14), pady=(4, 0))
         attach_tooltip(self.com_combo, "Serial COM port when Mode is set to Serial COM.")
 
-        ttk.Label(trans_frame, text="Baud:").grid(row=1, column=2, sticky="w", padx=(0, 6), pady=(4, 0))
+        ttk.Label(self.trans_frame, text="Baud:").grid(row=1, column=2, sticky="w", padx=(0, 6), pady=(4, 0))
         self.baud_var = tk.StringVar(value=self.settings.get("baud", "9600"))
         self.baud_combo = ttk.Combobox(
-            trans_frame, textvariable=self.baud_var, values=["9600", "19200", "38400", "115200"], width=10
+            self.trans_frame, textvariable=self.baud_var, values=["9600", "19200", "38400", "115200"], width=10
         )
         self.baud_combo.grid(row=1, column=3, sticky="w", pady=(4, 0))
         attach_tooltip(self.baud_combo, "Serial baud rate (Sysmex CA-600 default is 9600).")
 
         self.conn_status_var = tk.StringVar(value="\u25cf Disconnected")
         self.conn_status_lbl = ttk.Label(
-            trans_frame, textvariable=self.conn_status_var, foreground="#dc2626", font=("Segoe UI", 9, "bold")
+            self.trans_frame, textvariable=self.conn_status_var, foreground="#dc2626", font=("Segoe UI", 9, "bold")
         )
         self.conn_status_lbl.grid(row=1, column=3, sticky="e", padx=(0, 10), pady=(4, 0))
 
-        btn_box = ttk.Frame(trans_frame)
+        btn_box = ttk.Frame(self.trans_frame)
         btn_box.grid(row=1, column=4, columnspan=2, sticky="e", pady=(4, 0))
 
         self.connect_btn = ttk.Button(btn_box, text="Connect", command=self._on_connect_toggle)
@@ -2126,7 +2126,7 @@ class LisSimulatorGUI(tk.Tk):
         self.log_frame = ttk.LabelFrame(right_frame, text="4. Live Wire & Chiron Driver Log", padding=6)
         self.log_frame.pack(fill=tk.BOTH, expand=True)
 
-        log_btns = ttk.Frame(log_frame)
+        log_btns = ttk.Frame(self.log_frame)
         log_btns.pack(side=tk.BOTTOM, fill=tk.X, pady=(5, 0))
 
         self.watched_lbl_var = tk.StringVar(value=f"Driver Log: {self.watched_dir}")
@@ -2150,7 +2150,7 @@ class LisSimulatorGUI(tk.Tk):
         attach_tooltip(self.expand_log_btn, "Expand the Live Wire Log to fill the full window, or restore the normal view.")
 
         self.log_box = scrolledtext.ScrolledText(
-            log_frame, height=11, font=("Consolas", 9), bg="#0f172a", fg="#e2e8f0", state=tk.DISABLED
+            self.log_frame, height=11, font=("Consolas", 9), bg="#0f172a", fg="#e2e8f0", state=tk.DISABLED
         )
         self.log_box.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
 
