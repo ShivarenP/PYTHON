@@ -35,7 +35,7 @@ SAMPLES_DIR = BASE_DIR / "saved_samples"
 TUBE_MEMORY_FILE = BASE_DIR / "tube_memory.json"
 SETTINGS_FILE = BASE_DIR / "settings.json"
 
-APP_VERSION = "1.5.6"
+APP_VERSION = "1.5.8"
 GITHUB_REPO = "ShivarenP/PYTHON"
 CHIRON_ROOT_DIR = Path(r"C:\chiron")
 
@@ -1130,88 +1130,98 @@ class TubeAssignmentDialog(tk.Toplevel):
 
 class UserManualDialog(tk.Toplevel):
     SECTIONS = {
-        "1. Quick Start Guide": """CHIRON LIS SIMULATOR \u2014 QUICK START GUIDE
+        "1. How to Use (Step-by-Step)": """CHIRON LIS SIMULATOR \u2014 EASY STEP-BY-STEP GUIDE
 
-1. LAUNCHING & MANAGING CHIRON DRIVERS (Section 0 \u2014 Top Bar)
-   \u2022 Use the 'Chiron Driver' bar to pick any installed driver under C:\\chiron.
-   \u2022 Click '\u25b6 Start (Admin)' or '\u21bb Restart' to launch the driver elevated with its
-     correct working folder\u2014no need to open File Explorer or right-click Run as Admin.
+Follow these 4 simple steps to test any lab analyzer with Chiron:
 
-2. MOXA NPORT HARDWARE SIMULATOR ('\U0001f50c Moxa Sim' Button)
-   \u2022 Click '\U0001f50c Moxa Sim' in the top bar to open the standalone Moxa NPort 5110/5150
-     Serial-to-Ethernet Simulator.
-   \u2022 Point Chiron-LIS-Simulator (TCP Client) to Moxa's Analyzer Bridge port (50551),
-     and point the Chiron driver to Moxa's Host TCP port (50550) to test the complete
-     3-node lab workflow (Analyzer -> Moxa -> Chiron).
+STEP 1: START THE CHIRON DRIVER (Section 0)
+  1. Pick your driver from the 'Driver EXE' dropdown (for example, SiemensCA600).
+  2. Click '\u25b6 Start (Admin)'. The status badge will turn green ('\u25cf Running').
+  3. If you ever change a driver DLL or config file, click '\u21bb Restart'.
 
-3. SELECT YOUR ANALYZER PROTOCOL (Section 1)
-   \u2022 Siemens CA-600 / CS-2500 (Bidir ASTM): Coagulation analyzer wire format (Port 7060).
-   \u2022 Cobas e411 / c311 (Roche ASTM): Chemistry / Immunoassay format (Port 7080).
-   \u2022 ASTM (Standard E1381/E1394): Standard bidirectional / unidirectional ASTM (Port 7010).
-   \u2022 HL7 (v2.x MLLP) & Beckman AU Native ASCII: Specialized transport formats.
+STEP 2: PICK YOUR ANALYZER & BARCODE (Section 1)
+  1. Choose your analyzer in 'Protocol' (for example, Siemens CA-600 or Cobas c311).
+  2. Type the sample barcode in 'Default Barcode':
+     \u2022 Full tube barcode:  85308841-CIT1
+     \u2022 Requisition only:   85308841  (automatically checks all 7 tube types)
 
-4. BIDIRECTIONAL ORDER DOWNLOAD (QUERY ORDERS) & PUSH SAMPLE
-   \u2022 Enter a full tube barcode (e.g. 85308841-CIT1) or bare requisition # (85308841).
-   \u2022 Click 'QUERY ORDERS' to download pending orders, click 'Generate Results', then
-     click 'PUSH SAMPLE' to transmit results back to Chiron.""",
+STEP 3: DOWNLOAD ORDERS OR ENTER RESULTS (Section 2)
+  \u2022 To download pending orders from Chiron:
+    Click 'QUERY ORDERS' in Section 3. Any tests ordered in Chiron will appear in
+    the Results box automatically.
+  \u2022 To fill in test numbers quickly:
+    Click 'Generate Results' to auto-fill realistic lab numbers (or type your own
+    lines like:  040|12.4|sec).
 
-        "2. Analyzer Wire Specs": """WIRE PROTOCOL & FRAMING SPECIFICATIONS
+STEP 4: SEND RESULTS TO CHIRON (Section 3)
+  1. Make sure 'Mode' is set to 'TCP Client' and Host/Port match the driver config
+     (usually 127.0.0.1 or the driver PC IP, Port 7060 for CA-600 / 7080 for Cobas).
+  2. Click 'PUSH SAMPLE' (blue button).
+  3. Watch Section 4 (Live Wire Log): when you see '[✓] [DRIVER] Upload of result...
+     complete', the results are inside Chiron!""",
 
-1. SYSMEX CA-600 / CS-2500 (Protocol 5 \u2014 Strict Class B ASTM)
-   \u2022 Query (Analyzer -> Host):
-       H|\\^&|||CA-600^ 00-07||||||||1
-       Q|1|000001^01^  85308841-CIT1^B||^^^ALL||||||||N
-       L|1|N
-   \u2022 Host Order Reply (Host -> Analyzer):
-       H|\\^&|||||||||||1
-       P|1|85308841|||Patient^Name
-       O|1||000001^01^  85308841-CIT1^B|^^^040^PT      ^100\\^^^050^PTT     ^100|R|...|||||N
-       L|1|N
-   \u2022 Result Upload (Analyzer -> Host):
-       Specimen ID is placed in O Field 4 (InstrumentSpecimenID) with 6-digit rack,
-       2-digit position, and 15-char right-aligned barcode.
-       Assay Codes: 040 (PT), 041 (PT%), 044 (PT INR), 050 (PTT), 060 (Fbg),
-                    610 (DDi), 700 (+DDi).
+        "2. Moxa Box Testing": """HOW TO TEST WITH THE MOXA NPORT SIMULATOR
 
-2. ROCHE COBAS c 311 / e 411 (Protocol 4)
-   \u2022 Uses ^^^<Code>^ framing and places Specimen ID in O Field 3 (SampleID).
-   \u2022 No-order response uses ActionCode 'C' (O|1|<barcode>|0||R||||||C).""",
+Real hospital analyzers connect over an RS-232 serial cable into a Moxa NPort box,
+which converts serial bytes into TCP network packets for Chiron.
 
-        "3. Moxa NPort & Hardware": """TESTING MOXA NPORT SERIAL-TO-ETHERNET BRIDGES
+HOW TO RUN THE FULL 3-PART TEST (Analyzer -> Moxa -> Chiron):
+  1. Click '\U0001f50c Moxa Sim' in the top bar to open the Moxa NPort Simulator.
+  2. In Moxa Sim, click 'Preset: Clean Lab' (or 'Preset: Clinic 1ms Bug' to test
+     1ms packet splitting), then click '\u25b6 Start NPort Bridge'.
+  3. Point your Chiron driver config to Moxa's Host port (127.0.0.1, Port 50550,
+     ServerMode="false") and restart the driver.
+  4. In this LIS Simulator (Section 3), set Host = 127.0.0.1 and Port = 50551
+     (Moxa's Analyzer Bridge port).
+  5. Click 'QUERY ORDERS' or 'PUSH SAMPLE' \u2014 traffic now flows through the Moxa
+     bridge into Chiron just like a real clinic setup!
 
-1. STANDALONE MOXA NPORT SIMULATOR ('\U0001f50c Moxa Sim')
-   \u2022 Reproduces Moxa's Serial Settings (9600, 8-N-1), Operating Settings (TCP Server /
-     TCP Client, Inactivity Time, Max Connection), and Data Packing (Packing Length,
-     Delimiter 1 & 2, Force Transmit ms).
-   \u2022 Use 'Preset: Clinic 1ms Bug' to reproduce 1ms packet fragmentation at 9600 baud,
-     or 'Preset: Clean Lab' (Force Transmit = 10ms).
+QUICK SINGLE-APP OPTION:
+  \u2022 If you don't need full Moxa settings, simply tick 'Moxa 9600-Baud Bridge' in
+    Section 1 to split outbound frames into small 9600-baud chunks.""",
 
-2. BUILT-IN MOXA 9600-BAUD BRIDGE CHECKBOX
-   \u2022 Quick single-app toggle that fragments outbound frames into 12\u201328 byte TCP chunks
-     paced at 9600 baud.""",
+        "3. Fault & Error Testing": """TESTING ERRORS & EDGE CASES (FAULT INJECTION)
 
-        "4. Fault Injection": """PROTOCOL-AWARE REALISTIC FAULT INJECTION
+Use the 'Fault Injection' dropdown in Section 1 to test how Chiron handles bad
+samples, clot errors, or network drops without needing a broken analyzer:
 
-The 'Fault Injection' dropdown in Section 1 dynamically loads real-world hardware and
-protocol edge cases tailored to the selected analyzer:
+  \u2022 None (Normal Clean Wire):
+    Standard clean communication (use this for normal testing).
 
-1. UNIVERSAL WIRE & MOXA FAULTS
-   \u2022 Wire: Corrupt Checksum -> Flips hex checksum on Frame 2; driver must reply NAK (0x15).
-   \u2022 Wire: ENQ Line Collision -> Sends 0x05 back when Chiron sends 0x05 during download.
-   \u2022 Wire: Mid-Transmission Socket Drop -> Drops TCP socket before EOT.
-   \u2022 Wire: 16s Inter-Frame Timeout Stall -> Stalls 16s mid-stream to test timeout recovery.
+  \u2022 CA-600 Clot Error ('-----' + Abnormal 'A'):
+    Simulates a clotted blood sample where the analyzer sends dashes instead of a
+    number. Verify that Chiron flags/handles the error cleanly.
 
-2. SIEMENS CA-600 / CS-2500 FAULTS
-   \u2022 CA-600: Clot Error ('-----' + Abnormal 'A')
-   \u2022 CA-600: Manual Unbarcoded Rack ('^M' + blank ID)
-   \u2022 CA-600: Auto-Dilution Factor ('^2' instead of '^1')
-   \u2022 CA-600: Reject Host Order (NAK 0x15 on O frame)
+  \u2022 CA-600 Manual Unbarcoded Rack ('^M' + blank ID):
+    Simulates a tube run without a barcode label.
 
-3. ROCHE COBAS / ASTM / HL7 / BECKMAN AU FAULTS
-   \u2022 Cobas: Sample Short Alarm ('S' + C-record) & Multi-Frame ETB (0x17) Split Record
-   \u2022 ASTM: Rerun Flag & Vote-Out ('R' + '----') & Missing Patient (P) Record
-   \u2022 HL7: Below-Linearity String OBX ('ST' + '<0.5') & Duplicate MSH-10 Control ID
-   \u2022 Beckman AU: Truncated Header (Missing 'E' marker)""",
+  \u2022 CA-600 Auto-Dilution Factor ('^2'):
+    Simulates an analyzer automatically diluting and re-running a high sample.
+
+  \u2022 Wire: Corrupt Checksum / Mid-Transmission Socket Drop / 16s Stall:
+    Tests that the Chiron driver properly rejects corrupted frames (NAK 0x15) and
+    recovers when a Moxa box reboots or drops connection mid-stream.""",
+
+        "4. Troubleshooting": """COMMON PROBLEMS & QUICK FIXES
+
+1. 'No ACK to ENQ' / Handshake Failed:
+   \u2022 Check that the Chiron driver is actually running (green '\u25cf Running' in Section 0).
+   \u2022 Check that 'Host / IP' and 'Port' in Section 3 match the driver's .exe.config
+     (CA-600 default = 7060, Cobas = 7080, DxH500 = 7010).
+   \u2022 If the driver has ServerMode="false", switch Section 3 'Mode' to 'TCP Server'.
+
+2. 'Chiron returned no pending orders' on QUERY ORDERS:
+   \u2022 Make sure the order is actually requested/pending in Chiron for that exact
+     tube suffix (e.g. -CIT1 for coagulation, -SST1 for chemistry, -EDTA1 for FBC).
+   \u2022 Check 'Strict CA-600 NAK' in Section 4 log: if Chiron sent unmapped tests or
+     the wrong header, the simulator will show '[CA-600 REJECT -> NAK 0x15]' with
+     the exact reason why the physical CA-600 rejected it.
+
+3. Results Sent, But Not Appearing in Chiron:
+   \u2022 Check 'Source UID' in Section 1 \u2014 it must match the Instrument SourceUID
+     configured in Chiron (for example, 'CA-600' or 'Cobas_c311').
+   \u2022 Click 'Expand Log' at the bottom right to read the full driver trace, or
+     click 'Save Log' to export a .txt file for debugging.""",
     }
 
     def __init__(self, parent: tk.Tk):
