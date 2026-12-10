@@ -2622,7 +2622,7 @@ class LisSimulatorGUI(tk.Tk):
         self.results_text.insert("1.0", "\n".join(lines) + "\n")
         self.log(f"[*] Generated {len(lines)} results ({abnormal_count} abnormal) for {proto_label}.")
         self._update_result_count()
-
+ 
     def _copy_hercules(self) -> None:
         proto = PROTOCOL_BY_LABEL[self.proto_var.get()]
         uid = self.uid_var.get().strip() or "INSTRUMENT"
